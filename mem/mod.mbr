@@ -1,6 +1,6 @@
-mod alloc;
+mod allocator;
 
-use alloc::{alloc, free};
+use allocator::{alloc, free};
 
 /// Copies the entire contents of [src] to the region of memory beginning at [dest].
 /// Panics if [dest.size] is less than [src.size].
