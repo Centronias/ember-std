@@ -1,0 +1,26 @@
+mod alloc;
+
+use alloc::{alloc, free};
+
+/// Copies the entire contents of [src] to the region of memory beginning at [dest].
+/// Panics if [dest.size] is less than [src.size].
+// TODO Return a result when we have results :)
+fn copySlice<T>(src: &T, dest: &T) {
+    if src.size > dest.size {
+        // TODO Say what the sizes are.
+        panic("Destination is too small");
+    }
+
+    memcp<T>(src as *T, dest as *T, src.size);
+}
+
+/// Copies copies [len] times `sizeOf<T>()` [Byte]s from the region of memory starting at [src] to
+/// the region of memory starting at [dest].
+/// It is the caller's responsibility to ensure there is enough space at [dest] to receive the copy.
+fn memcp<T>(src: *T, dest: *T, len: Uint) {
+    let idx = 0;
+    while idx < len {
+      dest[idx] = src[idx];
+      idx = idx + 1;
+    }
+}

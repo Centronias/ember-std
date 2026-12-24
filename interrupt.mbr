@@ -1,0 +1,23 @@
+/// Set's the `S` register's value to [status].
+asm fn _set_s(status: Uint) {
+    push a
+    pop s
+    ret
+}
+
+/// Runs the instruction `disableint`, disabling interrupts while returning the `S` register's value
+/// so that it can be restored later.
+asm fn _get_s_disable_interrupts(): Uint {
+    push s
+    disableint
+    pop a
+    ret
+}
+
+/// Runs and returns the yield value of [action], with interrupts disabled.
+// TODO This sucks since we don't have capturing lambdas, but whatever.
+inline fn critical_section<T>(action: () -> T): T {
+  let s = _get_s_disable_interrupts();
+  defer _set_s(s);
+  action()
+}

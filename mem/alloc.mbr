@@ -1,0 +1,111 @@
+// Makes a slice of the given `size` at the given `ptr` location.
+asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &[T] {
+    ; Args are implicitly in the right order to just return.
+    ret
+}
+
+/// Allocates and returns a slice of [size] [T]s.
+/// This is a typed variant of [alloc].
+/// Memory allocated in this way should be cleaned up with [free<1>].
+fn alloc<T>(size: Uint): &T {
+    let ptr = alloc(sizeof(T) * size).ptr;
+    sliceFromRawParts<T>(ptr as *T, size)
+}
+
+/// Frees the memory backing the given [slice].
+fn free<T>(slice: &T) {
+    freePtr(slice.ptr);
+}
+
+
+// Everything below this line is vibecoded and needs to be reviewed.
+
+
+static initialized: bool = false;
+
+// A block's size includes this header.
+struct Block {
+    bytes: Uint,
+    used: Uint,
+}
+
+fn header(offset: Uint): *Block {
+    (heap().ptr + offset) as *Block
+}
+
+// First fit, with four-byte alignment.
+fn alloc(size: Uint): &Byte {
+    let heap = heap();
+
+    if size == 0 { panic("Cannot allocate zero bytes"); }
+    if size > heap.size { panic("Out of memory"); }
+    let word = sizeof(Uint);
+    let need = sizeof(Block) + ((size + word - 1) & (0 - word));
+    if need > heap.size { panic("Out of memory"); }
+
+    let status = lock();
+    defer unlock(status);
+    if !initialized {
+        let first = header(0);
+        first.bytes = heap.size;
+        first.used = 0;
+        initialized = true;
+    }
+
+    let offset = 0;
+    while offset < heap.size {
+        let block = header(offset);
+        if block.used == 0 && block.bytes >= need {
+            let remaining = block.bytes - need;
+            if remaining >= sizeof(Block) + word {
+                let tail = header(offset + need);
+                tail.bytes = remaining;
+                tail.used = 0;
+                block.bytes = need;
+            }
+            block.used = 1;
+            let start = offset + sizeof(Block);
+            return heap[start..start + size];
+        }
+        offset = offset + block.bytes;
+    }
+    unlock(status);
+    panic("Out of memory")
+}
+
+// Walk from the base to reject interior pointers.
+fn freePtr<T>(ptr: *T) {
+    let heap = heap()
+
+    let status = lock();
+    defer unlock(status);
+    let offset = 0;
+    let previous = 0;
+    while initialized && offset < heap.size {
+        let block = header(offset);
+        if (ptr as Uint) == (block as Uint) + sizeof(Block) {
+            if block.used != 1 { break; }
+            block.used = 0;
+            if offset != 0 {
+                let left = header(previous);
+                if left.used == 0 {
+                    left.bytes = left.bytes + block.bytes;
+                    block = left;
+                    offset = previous;
+                }
+            }
+            let next = offset + block.bytes;
+            if next < heap.size {
+                let right = header(next);
+                if right.used == 0 {
+                    block.bytes = block.bytes + right.bytes;
+                }
+            }
+            return;
+        }
+        previous = offset;
+        offset = offset + block.bytes;
+    }
+    unlock(status);
+    panic("Invalid or repeated free")
+}

@@ -1,5 +1,4 @@
-/// The Ember standard library 
+/// The Ember standard library
 
-mod mem {}
+mod mem;
 mod string {}
-
