@@ -43,8 +43,8 @@ fn alloc(size: Uint): &Byte {
     let need = sizeof(Block) + ((size + word - 1) & (0 - word));
     if need > heap.size { panic("Out of memory"); }
 
-    let status = lock();
-    defer unlock(status);
+    let status = ::interrupt::_get_s_disable_interrupts();
+    defer ::interrupt::_set_s(status);
     if !initialized {
         let first = header(0);
         first.bytes = heap.size;
@@ -69,7 +69,7 @@ fn alloc(size: Uint): &Byte {
         }
         offset = offset + block.bytes;
     }
-    unlock(status);
+    ::interrupt::_set_s(status);
     panic("Out of memory")
 }
 
@@ -77,8 +77,8 @@ fn alloc(size: Uint): &Byte {
 fn freePtr<T>(ptr: *T) {
     let heap = heap()
 
-    let status = lock();
-    defer unlock(status);
+    let status = ::interrupt::_get_s_disable_interrupts();
+    defer ::interrupt::_set_s(status);
     let offset = 0;
     let previous = 0;
     while initialized && offset < heap.size {
@@ -106,6 +106,6 @@ fn freePtr<T>(ptr: *T) {
         previous = offset;
         offset = offset + block.bytes;
     }
-    unlock(status);
+    ::interrupt::_set_s(status);
     panic("Invalid or repeated free")
 }
