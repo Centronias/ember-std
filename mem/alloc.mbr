@@ -44,7 +44,6 @@ fn alloc(size: Uint): &Byte {
     if need > heap.size { panic("Out of memory"); }
 
     let status = ::interrupt::_get_s_disable_interrupts();
-    defer ::interrupt::_set_s(status);
     if !initialized {
         let first = header(0);
         first.bytes = heap.size;
@@ -65,6 +64,7 @@ fn alloc(size: Uint): &Byte {
             }
             block.used = 1;
             let start = offset + sizeof(Block);
+            ::interrupt::_set_s(status);
             return heap[start..start + size];
         }
         offset = offset + block.bytes;
@@ -78,7 +78,6 @@ fn freePtr<T>(ptr: *T) {
     let heap = heap()
 
     let status = ::interrupt::_get_s_disable_interrupts();
-    defer ::interrupt::_set_s(status);
     let offset = 0;
     let previous = 0;
     while initialized && offset < heap.size {
@@ -101,6 +100,7 @@ fn freePtr<T>(ptr: *T) {
                     block.bytes = block.bytes + right.bytes;
                 }
             }
+            ::interrupt::_set_s(status);
             return;
         }
         previous = offset;
