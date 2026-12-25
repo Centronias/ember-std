@@ -7,7 +7,7 @@ mod _internal {
     }
 }
 
-use allocator::{alloc, free}
+use allocator::{alloc, free};
 export self::{alloc, free};
 
 /// Copies the entire contents of [src] to the region of memory beginning at [dest].
