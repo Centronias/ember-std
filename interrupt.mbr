@@ -16,7 +16,8 @@ asm fn _get_s_disable_interrupts(): Uint {
 
 /// Runs and returns the yield value of [action], with interrupts disabled.
 // TODO This sucks since we don't have capturing lambdas, but whatever.
-inline fn critical_section<T>(action: () -> T): T {
+// TODO This would be `inline`.
+fn critical_section<T>(action: () -> T): T {
   let s = _get_s_disable_interrupts();
   defer _set_s(s);
   action()
