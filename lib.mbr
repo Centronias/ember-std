@@ -13,7 +13,7 @@ mod collections {
         // The actual number of elements. Contents of `elements` beyond this are garbage.
         len: Uint,
     }
-    impl Vector<T> {
+    impl<T> Vector<T> {
         fn free(self): () = free(self.elements);
 
         fn empty() = Self::new(0);
