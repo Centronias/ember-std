@@ -1,3 +1,8 @@
 use ::collections::Vector;
 
 typealias String = Vector<Char>;
+
+// le string slice
+impl &Char {
+    fn toString(self): String = String::newFrom(self);
+}
