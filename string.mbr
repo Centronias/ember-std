@@ -6,7 +6,7 @@ struct String {
 impl String {
     fn empty(): Self {
         Self {
-            chars: ::mem::alloc<char>(0),
+            chars: ::mem::alloc<Char>(0),
             len: 0
         }
     }
