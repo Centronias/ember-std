@@ -1,8 +1,4 @@
-// Makes a slice of the given `size` at the given `ptr` location.
-asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
-    ; Args are implicitly in the right order to just return.
-    ret
-}
+
 
 /// Allocates and returns a slice of [size] [T]s.
 /// This is a typed variant of [alloc].

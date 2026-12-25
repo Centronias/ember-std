@@ -1,6 +1,14 @@
 mod allocator;
+mod _internal {
+    // Makes a slice of the given `size` at the given `ptr` location.
+    asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
+        ; Args are implicitly in the right order to just return.
+        ret
+    }
+}
 
-use allocator::{alloc, free};
+use allocator::{alloc, free}
+export self::{alloc, free};
 
 /// Copies the entire contents of [src] to the region of memory beginning at [dest].
 /// Panics if [dest.size] is less than [src.size].
@@ -18,9 +26,25 @@ fn copySlice<T>(src: &T, dest: &T) {
 /// the region of memory starting at [dest].
 /// It is the caller's responsibility to ensure there is enough space at [dest] to receive the copy.
 fn memcp<T>(src: *T, dest: *T, len: Uint) {
+    if Urange::new(src as Uint, len).overlaps(Urange::new(dest as Uint, 0) {
+        panic("Source and destination memory ranges overlap");
+    }
+
     let idx = 0;
     while idx < len {
       dest[idx] = src[idx];
       idx = idx + 1;
     }
+}
+
+/// Makes a size-1 slice from [t].
+fn asSlice<T>(t: *T): &T = _internal::sliceFromRawParts(t, 1);
+
+/// Allocates and returns a new slice containing copies of the contents of [l] followed by copies
+/// of the contents of [r].
+fn concat(l: &T, r: &T): &T {
+    let ret = alloc<T>(l.size + r.size);
+    copySlice(l, ret);
+    copySlice(r, ret[l.size..]);
+    ret
 }

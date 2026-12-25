@@ -3,3 +3,73 @@
 mod mem;
 mod string;
 mod interrupt;
+
+mod collections {
+    use ::mem::*;
+
+    /// A managed, resizeable slice of [T]s.
+    struct Vector<T> {
+        elements: &T,
+        // The actual number of elements. Contents of `elements` beyond this are garbage.
+        len: Uint,
+    }
+    impl Vector<T> {
+        fn free(self): () = free(self.elements);
+
+        fn empty() = Self::new(0);
+        fn new(size: Uint) = Self { elements: alloc(size), len: 0 };
+
+        fn new_from(elements: &T): Self {
+            let ret = Self::new(elements.len);
+            copySlice(elements, ret.elements);
+            ret
+        }
+
+        /// Appends a copy of the contents of [more] to the end of [self].
+        fn append(self, more: &T) {
+            if self.len + more.size > self.elements.size {
+                // Need to allocate more space
+                let elements = ::mem::alloc<T>(self.len + more.size);
+                ::mem::copySlice(self.elements[..self.len], elements);
+                ::mem::free(self.elements);
+                ::mem::copySlice(more, elements[self.len..]);
+                self.elements = elements;
+                self.len = self.len + more.size;
+            } else {
+                ::mem::copySlice(more, self.elements[self.len..]);
+            }
+        }
+
+        /// Prepends a copy of the contents of [more] to the beginning of [self].
+        // TODO If `more` is smaller than the slack in `self`, we could just shift our current elements and reuse the existing slice.
+        fn prepend(self, more: &T) {
+            let elements = concat(more, self.elements[..self.len]);
+            free(self.elements);
+            self.elements = elements;
+            self.len = element.size;
+        }
+    }
+}
+
+mod range {
+    /// A range of [Uint]s, containing 1 or more numbers.
+    // Not "URange" to parallel `Uint`.
+    // Defined by _length_ rather than with an `end` because it prevents "end < start" issues at the typesystem level.
+    struct Urange {
+        start: Uint,
+        len: Uint,
+    }
+    impl Urange {
+        fn new(start: Uint, len: Uint) = Self { start, len }
+
+        /// Panics if [end] < [start].
+        fn newWithEnd(start: Uint, end: Uint): Self {
+            if end < start {
+                panic("end is less than start, range would have negative size");
+            }
+            Self::new(start, end - start)
+        }
+
+        fn overlaps(self, o: Urange) = self.start <= o.end && o.start <= self.end;
+    }
+}
