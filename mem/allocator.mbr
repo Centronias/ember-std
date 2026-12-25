@@ -75,7 +75,7 @@ fn alloc(size: Uint): &Byte {
 
 // Walk from the base to reject interior pointers.
 fn freePtr<T>(ptr: *T) {
-    let heap = heap()
+    let heap = heap();
 
     let status = ::interrupt::_get_s_disable_interrupts();
     let offset = 0;
