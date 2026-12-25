@@ -20,7 +20,7 @@ mod collections {
         fn new(size: Uint) = Self { elements: alloc(size), len: 0 };
 
         fn newFrom(elements: &T): Self {
-            let ret = Self::new(elements.len);
+            let ret = Self::new(elements.size);
             copySlice(elements, ret.elements);
             ret
         }
