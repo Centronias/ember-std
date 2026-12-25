@@ -21,7 +21,7 @@ fn free<T>(slice: &T) {
 // Everything below this line is vibecoded and needs to be reviewed.
 
 
-static initialized: bool = false;
+static initialized: Bool = false;
 
 // A block's size includes this header.
 struct Block {
