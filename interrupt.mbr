@@ -19,6 +19,7 @@ asm fn _get_s_disable_interrupts(): Uint {
 // TODO This would be `inline`.
 fn critical_section<T>(action: () -> T): T {
   let s = _get_s_disable_interrupts();
-  defer _set_s(s);
-  action()
+  _set_s(s);
+  let ret = action()
+  ret
 }
