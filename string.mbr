@@ -32,7 +32,7 @@ impl String {
             let chars = ::mem::alloc<Char>(self.chars.len + more.size);
             ::mem::copySlice(self.chars[..self.len], chars);
             ::mem::free(self.chars);
-            ::mem::copySlice(more, chars[self.len..])
+            ::mem::copySlice(more, chars[self.len..]);
             self.chars = chars;
             self.len = self.len + more.size;
         } else {
