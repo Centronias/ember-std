@@ -50,3 +50,10 @@ fn concat<T>(l: &T, r: &T): &T {
     copySlice(r, ret[l.size..]);
     ret
 }
+
+/// Returns a shallow copy of [slice].
+fn shallowCopy(slice: &T): &T {
+    let ret = alloc<T>(slice.size);
+    copySlice(slice, ret);
+    ret
+}

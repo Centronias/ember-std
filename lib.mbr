@@ -20,10 +20,10 @@ mod collections {
         fn new(size: Uint) = Self { elements: alloc(size), len: 0 };
 
         fn newFrom(elements: &T): Self {
-            let ret = Self::new(elements.size);
-            copySlice(elements, ret.elements);
-            ret
+            Self::newClaiming(shallowCopy(elements))
         }
+
+        fn newClaiming(elements: &T) = Self { elements, len: elements.size };
 
         fn asSlice(self) = self.elements;
 
@@ -49,6 +49,12 @@ mod collections {
             free(self.elements);
             self.elements = elements;
             self.len = element.size;
+        }
+
+        fn concat(self, o: Self): Self {
+            let ret = Self::newFrom(self.asSlice());
+            ret.append(o.asSlice());
+            ret
         }
     }
 }
