@@ -1,3 +1,5 @@
+use ranges::Urange;
+
 mod allocator;
 mod _internal {
     // Makes a slice of the given `size` at the given `ptr` location.

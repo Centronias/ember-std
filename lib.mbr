@@ -51,7 +51,7 @@ mod collections {
     }
 }
 
-mod range {
+mod ranges {
     /// A range of [Uint]s, containing 1 or more numbers.
     // Not "URange" to parallel `Uint`.
     // Defined by _length_ rather than with an `end` because it prevents "end < start" issues at the typesystem level.
