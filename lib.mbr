@@ -19,11 +19,13 @@ mod collections {
         fn empty() = Self::new(0);
         fn new(size: Uint) = Self { elements: alloc(size), len: 0 };
 
-        fn new_from(elements: &T): Self {
+        fn newFrom(elements: &T): Self {
             let ret = Self::new(elements.len);
             copySlice(elements, ret.elements);
             ret
         }
+
+        fn asSlice(self) = self.elements;
 
         /// Appends a copy of the contents of [more] to the end of [self].
         fn append(self, more: &T) {

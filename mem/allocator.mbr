@@ -1,4 +1,4 @@
-
+use super::_internal::*;
 
 /// Allocates and returns a slice of [size] [T]s.
 /// This is a typed variant of [alloc].
