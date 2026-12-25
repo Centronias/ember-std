@@ -70,6 +70,8 @@ mod ranges {
             Self::new(start, end - start)
         }
 
-        fn overlaps(self, o: Urange) = self.start <= o.end && o.start <= self.end;
+        fn end(self) = self.start + self.len;
+
+        fn overlaps(self, o: Urange) = self.start <= o.end() && o.start <= self.end();
     }
 }

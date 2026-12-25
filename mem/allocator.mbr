@@ -4,7 +4,7 @@
 /// This is a typed variant of [alloc].
 /// Memory allocated in this way should be cleaned up with [free<1>].
 fn alloc<T>(size: Uint): &T {
-    let ptr = alloc(sizeOf<T>() * size).ptr;
+    let ptr = allocBytes(sizeOf<T>() * size).ptr;
     sliceFromRawParts<T>(ptr as *T, size)
 }
 
@@ -30,7 +30,7 @@ fn header(offset: Uint): *Block {
 }
 
 // First fit, with four-byte alignment.
-fn alloc(size: Uint): &Byte {
+fn allocBytes(size: Uint): &Byte {
     let heap = heap();
 
     if size == 0 { panic("Cannot allocate zero bytes"); }
