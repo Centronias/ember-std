@@ -29,7 +29,7 @@ impl String {
     fn append(self, more: &Char) {
         if self.len + more.size > self.chars.size {
             // Need to allocate more space
-            let chars = ::mem::alloc<Char>(self.chars.len + more.size);
+            let chars = ::mem::alloc<Char>(self.len + more.size);
             ::mem::copySlice(self.chars[..self.len], chars);
             ::mem::free(self.chars);
             ::mem::copySlice(more, chars[self.len..]);
