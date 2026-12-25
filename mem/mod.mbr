@@ -28,7 +28,7 @@ fn copySlice<T>(src: &T, dest: &T) {
 /// the region of memory starting at [dest].
 /// It is the caller's responsibility to ensure there is enough space at [dest] to receive the copy.
 fn memcp<T>(src: *T, dest: *T, len: Uint) {
-    if Urange::new(src as Uint, len).overlaps(Urange::new(dest as Uint, 0) {
+    if Urange::new(src as Uint, len).overlaps(Urange::new(dest as Uint, 0)) {
         panic("Source and destination memory ranges overlap");
     }
 
@@ -44,7 +44,7 @@ fn asSlice<T>(t: *T): &T = _internal::sliceFromRawParts(t, 1);
 
 /// Allocates and returns a new slice containing copies of the contents of [l] followed by copies
 /// of the contents of [r].
-fn concat(l: &T, r: &T): &T {
+fn concat<T>(l: &T, r: &T): &T {
     let ret = alloc<T>(l.size + r.size);
     copySlice(l, ret);
     copySlice(r, ret[l.size..]);

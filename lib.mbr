@@ -60,7 +60,7 @@ mod ranges {
         len: Uint,
     }
     impl Urange {
-        fn new(start: Uint, len: Uint) = Self { start, len }
+        fn new(start: Uint, len: Uint) = Self { start, len };
 
         /// Panics if [end] < [start].
         fn newWithEnd(start: Uint, end: Uint): Self {
