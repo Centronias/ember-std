@@ -8,7 +8,7 @@ asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
 /// This is a typed variant of [alloc].
 /// Memory allocated in this way should be cleaned up with [free<1>].
 fn alloc<T>(size: Uint): &T {
-    let ptr = alloc(sizeof(T) * size).ptr;
+    let ptr = alloc(sizeOf<T>() * size).ptr;
     sliceFromRawParts<T>(ptr as *T, size)
 }
 
@@ -39,8 +39,8 @@ fn alloc(size: Uint): &Byte {
 
     if size == 0 { panic("Cannot allocate zero bytes"); }
     if size > heap.size { panic("Out of memory"); }
-    let word = sizeof(Uint);
-    let need = sizeof(Block) + ((size + word - 1) & (0 - word));
+    let word = sizeOf<Uint>();
+    let need = sizeOf<Block>() + ((size + word - 1) & (0 - word));
     if need > heap.size { panic("Out of memory"); }
 
     let status = ::interrupt::_get_s_disable_interrupts();
@@ -56,14 +56,14 @@ fn alloc(size: Uint): &Byte {
         let block = header(offset);
         if block.used == 0 && block.bytes >= need {
             let remaining = block.bytes - need;
-            if remaining >= sizeof(Block) + word {
+            if remaining >= sizeOf<Block>() + word {
                 let tail = header(offset + need);
                 tail.bytes = remaining;
                 tail.used = 0;
                 block.bytes = need;
             }
             block.used = 1;
-            let start = offset + sizeof(Block);
+            let start = offset + sizeOf<Block>();
             ::interrupt::_set_s(status);
             return heap[start..start + size];
         }
@@ -82,7 +82,7 @@ fn freePtr<T>(ptr: *T) {
     let previous = 0;
     while initialized && offset < heap.size {
         let block = header(offset);
-        if (ptr as Uint) == (block as Uint) + sizeof(Block) {
+        if (ptr as Uint) == (block as Uint) + sizeOf<Block>() {
             if block.used != 1 { break; }
             block.used = 0;
             if offset != 0 {
