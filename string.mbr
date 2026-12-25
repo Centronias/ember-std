@@ -37,7 +37,7 @@ impl String {
             self.len = self.len + more.size;
         } else {
             ::mem::copySlice(
-                more
+                more,
                 self.chars[self.len..],
             );
         }
