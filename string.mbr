@@ -4,5 +4,5 @@ typealias String = Vector<Char>;
 
 // le string slice
 impl &Char {
-    fn toString(self): String = String::newFrom(self);
+    fn toString(self): String = String::newFrom(*self);
 }
