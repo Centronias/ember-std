@@ -52,7 +52,7 @@ fn concat<T>(l: &T, r: &T): &T {
 }
 
 /// Returns a shallow copy of [slice].
-fn shallowCopy(slice: &T): &T {
+fn shallowCopy<T>(slice: &T): &T {
     let ret = alloc<T>(slice.size);
     copySlice(slice, ret);
     ret
