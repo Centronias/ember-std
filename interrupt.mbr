@@ -1,5 +1,5 @@
 /// Set's the `S` register's value to [status].
-asm fn _set_s(status: Uint) {
+asm fn _setS(status: Uint) {
     push a
     pop s
     ret
@@ -7,7 +7,7 @@ asm fn _set_s(status: Uint) {
 
 /// Runs the instruction `disableint`, disabling interrupts while returning the `S` register's value
 /// so that it can be restored later.
-asm fn _get_s_disable_interrupts(): Uint {
+asm fn _getSDisableInterrupts(): Uint {
     push s
     disableint
     pop a
@@ -16,9 +16,9 @@ asm fn _get_s_disable_interrupts(): Uint {
 
 /// Runs and returns the yield value of [action], with interrupts disabled.
 /// !!! Nonlocal returns out of `action` _will_ break interrupts! !!!
-inline fn critical_section<T>(action: () -> T): T {
-  let s = _get_s_disable_interrupts();
+inline fn criticalSection<T>(action: () -> T): T {
+  let s = _getSDisableInterrupts();
   let ret = action();
-  _set_s(s);
+  _setS(s);
   ret
 }
