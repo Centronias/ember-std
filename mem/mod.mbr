@@ -58,7 +58,7 @@ fn asSlice<T>(t: *T): &T = _internal::sliceFromRawParts(t, 1)
 /// Allocates and returns a new slice containing copies of the contents of [l] followed by copies
 /// of the contents of [r].
 fn concat<T>(l: &T, r: &T): &T {
-  let ret = alloc<T>(l.size + r.size)
+  let ret = allocSlice<T>(l.size + r.size)
   copySlice(l, ret)
   copySlice(r, ret[l.size..])
   ret
