@@ -13,9 +13,9 @@ fn alloc<T>(size: Uint): *T {
 
 /// Allocates and returns a pointer to one [T], initialized with [init].
 /// Memory allocated in this way should be cleaned up with [free].
-fn allocValue<T>(init: () -> T): *T {
+inline fn allocValue<T>(init: () -> T): *T {
   // No multiplication overflow check because we're definitely dealing with just one element.
-  let ptr = allocBytes(sizeOf<T>() * size).ptr
+  let ptr = allocBytes(sizeOf<T>()) as *T
   *ptr = init()
   ptr
 }
@@ -182,6 +182,24 @@ fn freePtr<T>(ptr: *T) {
 
   ::interrupt::_setS(statusReg)
   panic("Invalid or repeated free")
+}
+
+@test fn valueAllocationsRunEachInitializerOnce() {
+  let calls = 0
+  let ptr = allocValue<Uint> {
+    calls = calls + 1
+    42
+  }
+  assert(calls == 1, "pointer initializer ran once")
+  let slice = allocSliceValue<Uint> {
+    calls = calls + 1
+    *ptr + 1
+  }
+  assert(calls == 2, "one call per allocation")
+  assert(*ptr == 42, "initialized pointer")
+  assert(slice.size == 1 && slice[0] == 43, "initialized single-element slice")
+  freeSlice(slice)
+  free(ptr)
 }
 
 @test fn emptyAllocationsNeedNoHeap() {
