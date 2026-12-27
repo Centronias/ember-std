@@ -1,0 +1,38 @@
+name: Ember
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # To reuse this workflow, set the path to your library or application.
+      ENTRY: lib.mbr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install emberc
+        working-directory: ${{ runner.temp }}
+        env:
+          # Update both values together from the compiler release.
+          VERSION: '0.1.0'
+          SHA256: 'b2a93ca36946dee2e9488335a98629f790f383a2995974644f9e8994210afc13'
+        run: |
+          curl -fsSL --retry 3 -o emberc \
+            "https://github.com/bigclungus/ember/releases/download/emberc-v$VERSION/emberc-linux-x86_64"
+          echo "$SHA256  emberc" | sha256sum --check
+          install -Dm755 emberc "$RUNNER_TEMP/bin/emberc"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/emberc" --version
+
+      - name: Check library
+        run: emberc --locked --check "$ENTRY"
+
+      - name: Run unit tests
+        run: emberc --locked --test "$ENTRY"
