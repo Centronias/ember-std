@@ -31,7 +31,7 @@ impl<T> Option<T> {
   }
 
   /// Chains a fallible lookup without nesting two options.
-  inline fn andThen<U>(self, lookup: (T) -> Option<U>): Option<U> = switch self {
+  inline fn flatMap<U>(self, lookup: (T) -> Option<U>): Option<U> = switch self {
     Option::Some -> lookup(self.0),
     Option::None -> Option<U>::None,
   }
@@ -53,9 +53,9 @@ impl<T> Option<T> {
   let mapped = present.map<Bool> { calls = calls + 1; it == 7 }
   let skipped = absent.map<Bool> { calls = calls + 1; false }
   assert(calls == 1 && mapped.unwrap() && skipped.isNone(), "map")
-  let missing = present.andThen<Uint> { Option<Uint>::None }
-  let found = present.andThen<Uint> { Option::Some(it + 1) }
-  assert(missing.isNone() && found.unwrap() == 8, "andThen")
+  let missing = present.flatMap<Uint> { Option<Uint>::None }
+  let found = present.flatMap<Uint> { Option::Some(it + 1) }
+  assert(missing.isNone() && found.unwrap() == 8, "flatMap")
 }
 
 @test fn supportsCompositeValues() {
