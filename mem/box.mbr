@@ -11,13 +11,7 @@ impl<T> Box<T> {
   /// Allocates storage and copies [value] into it. Pointers inside [value]
   /// still refer to their original targets.
   fn new(value: T): Self {
-    // The allocator rejects zero bytes. Give even a zero-sized value
-    // a distinct, releasable address.
-    let ptr = if sizeOf<T>() == 0 {
-      alloc<Byte>(1).ptr as *T
-    } else {
-      alloc<T>(1).ptr
-    }
+    let ptr = alloc<T>(1).ptr
     *ptr = value
     Self { ptr }
   }
