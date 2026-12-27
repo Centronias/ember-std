@@ -1,0 +1,89 @@
+/// Either a successful value of type [T] or an error of type [E].
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+impl<T, E> Result<T, E> {
+    fn isOk(self): Bool = switch self {
+        Result::Ok -> true,
+        Result::Err -> false,
+    }
+
+    fn isErr(self): Bool = !self.isOk()
+
+    /// Returns the successful value. Panics on [Err].
+    fn unwrap(self): T = switch self {
+        Result::Ok -> self.0,
+        Result::Err -> panic("Called unwrap on Err"),
+    }
+
+    /// Returns the error. Panics on [Ok].
+    fn unwrapErr(self): E = switch self {
+        Result::Ok -> panic("Called unwrapErr on Ok"),
+        Result::Err -> self.0,
+    }
+
+    /// [fallback] is evaluated even on success.
+    fn unwrapOr(self, fallback: T): T = switch self {
+        Result::Ok -> self.0,
+        Result::Err -> fallback,
+    }
+
+    /// Transforms a successful value and passes errors through unchanged.
+    inline fn map<U>(self, transform: (T) -> U): Result<U, E> = switch self {
+        Result::Ok -> Result<U, E>::Ok(transform(self.0)),
+        Result::Err -> Result<U, E>::Err(self.0),
+    }
+
+    /// Changes the error type while preserving successful values.
+    inline fn mapErr<F>(self, transform: (E) -> F): Result<T, F> = switch self {
+        Result::Ok -> Result<T, F>::Ok(self.0),
+        Result::Err -> Result<T, F>::Err(transform(self.0)),
+    }
+
+    /// Runs [next] only on success. The first error wins.
+    inline fn andThen<U>(self, next: (T) -> Result<U, E>): Result<U, E> = switch self {
+        Result::Ok -> next(self.0),
+        Result::Err -> Result<U, E>::Err(self.0),
+    }
+}
+
+@test fn distinguishesValuesFromErrors() {
+    let value: Result<Uint, Bool> = Result::Ok(0)
+    let error: Result<Uint, Bool> = Result::Err(false)
+    assert(value.isOk() && !value.isErr(), "success")
+    assert(error.isErr() && !error.isOk(), "error")
+    assert(value.unwrap() == 0 && value.unwrapOr(7) == 0, "success payload")
+    assert(!error.unwrapErr() && error.unwrapOr(7) == 7, "error payload")
+}
+
+@test fn transformsOnlyTheSelectedVariant() {
+    let value: Result<Uint, Bool> = Result::Ok(5)
+    let error: Result<Uint, Bool> = Result::Err(true)
+    let calls = 0
+    let a = value.map<Bool> { calls = calls + 1; it == 5 }
+    let b = error.map<Bool> { calls = calls + 1; false }
+    let c = value.mapErr<Uint> { calls = calls + 1; 0 }
+    let d = error.mapErr<Uint> { calls = calls + 1; it as Uint }
+    assert(calls == 2, "inactive callback ran")
+    assert(a.unwrap() && b.unwrapErr(), "map")
+    assert(c.unwrap() == 5 && d.unwrapErr() == 1, "mapErr")
+}
+
+@test fn preservesTheFirstError() {
+    let first: Result<Uint, (Uint, Uint)> = Result::Err((1, 2))
+    let success: Result<Uint, (Uint, Uint)> = Result::Ok(7)
+    let calls = 0
+    let a = first.andThen<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Ok(it) }
+    let b = success.andThen<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Err((it, 3)) }
+    let (x, y) = a.unwrapErr()
+    let (z, w) = b.unwrapErr()
+    assert(calls == 1 && x == 1 && y == 2 && z == 7 && w == 3, "andThen")
+}
+
+@test fn supportsUnitSuccess() {
+    let done: Result<(), Uint> = Result::Ok(())
+    assert(done.isOk(), "unit success")
+    done.unwrap()
+}

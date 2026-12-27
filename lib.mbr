@@ -59,6 +59,8 @@ mod collections {
   }
 }
 
+mod result;
+
 mod ranges {
   /// A range of [Uint]s, containing 1 or more numbers.
   // Not "URange" to parallel `Uint`.
