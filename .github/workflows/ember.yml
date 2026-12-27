@@ -17,22 +17,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install emberc
+      - name: Install latest stable emberc
         working-directory: ${{ runner.temp }}
+        shell: bash
         env:
-          # Update both values together from the compiler release.
-          VERSION: '0.1.0'
-          SHA256: 'b2a93ca36946dee2e9488335a98629f790f383a2995974644f9e8994210afc13'
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 3 -o emberc \
-            "https://github.com/bigclungus/ember/releases/download/emberc-v$VERSION/emberc-linux-x86_64"
-          echo "$SHA256  emberc" | sha256sum --check
-          install -Dm755 emberc "$RUNNER_TEMP/bin/emberc"
+          repo=bigclungus/ember
+          # The repository's "latest" release can be the IDE. Compare compiler versions only.
+          tag=$(gh api --paginate "repos/$repo/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+            grep -Ex 'emberc-v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          echo "Installing $tag"
+
+          binary=emberc-linux-x86_64
+          gh release download "$tag" --repo "$repo" -p "$binary" -p "$binary.sha256"
+          sha256sum --check "$binary.sha256"
+          install -Dm755 "$binary" "$RUNNER_TEMP/bin/emberc"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bin/emberc" --version
 
       - name: Check library
-        run: emberc --locked --check "$ENTRY"
+        run: |
+          emberc --version
+          emberc --locked --check "$ENTRY"
 
       - name: Run unit tests
         run: emberc --locked --test "$ENTRY"
