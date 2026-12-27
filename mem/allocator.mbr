@@ -1,107 +1,199 @@
-use super::_internal::*;
+use super::_internal::*
 
 /// Allocates and returns a slice of [size] [T]s.
 /// This is a typed variant of [alloc].
-/// Memory allocated in this way should be cleaned up with [free<1>].
+/// Memory allocated in this way should be cleaned up with [free].
 fn alloc<T>(size: Uint): &T {
-    let ptr = allocBytes(sizeOf<T>() * size).ptr;
-    sliceFromRawParts<T>(ptr as *T, size)
+  let width = sizeOf<T>()
+  // Check before multiplying so a large request cannot wrap into a small one.
+  if width != 0 && size > 0xFFFFFFFF / width { panic("Out of memory") }
+  let ptr = allocBytes(width * size).ptr
+  sliceFromRawParts<T>(ptr as *T, size)
 }
 
 /// Frees the memory backing the given [slice].
 fn free<T>(slice: &T) {
-    freePtr(slice.ptr);
+  freePtr(slice.ptr)
 }
 
+/// This static's address is the sentinel address for zero-sized allocations.
+static emptyStorage: Uint = 0
+static initialized: Bool = false
 
-// Everything below this line is vibecoded and needs to be reviewed.
-
-
-static initialized: Bool = false;
-
-// A block's size includes this header.
-struct Block {
-    bytes: Uint,
-    used: Uint,
+/// Describes a contiguous stretch of memory in the heap.
+struct HeapBlockHeader {
+  /// Size of this block, in bytes, including the space used by this header struct.
+  size: Uint,
+  /// Whether or not this block is is use
+  isUsed: Bool,
+}
+impl HeapBlockHeader {
+  fn readAtOffset(offset: Uint): *Self {
+  (heap().ptr + offset) as *Self
+  }
 }
 
-fn header(offset: Uint): *Block {
-    (heap().ptr + offset) as *Block
-}
-
-// First fit, with four-byte alignment.
+/// Returns [size] bytes with four-byte alignment.
+/// Empty allocations share a pointer to [emtpyStorage].
+/// 
+/// !!! You almost definitely want to use [alloc] instead! !!!
+// TODO Fallible allocations?
 fn allocBytes(size: Uint): &Byte {
-    let heap = heap();
+  // Return the sentinel address for zero-sized allocs.
+  if size == 0 {
+    return sliceFromRawParts<Byte>((&emptyStorage) as *Byte, 0)
+  }
 
-    if size == 0 { panic("Cannot allocate zero bytes"); }
-    if size > heap.size { panic("Out of memory"); }
-    let word = sizeOf<Uint>();
-    let need = sizeOf<Block>() + ((size + word - 1) & (0 - word));
-    if need > heap.size { panic("Out of memory"); }
-
-    let status = ::interrupt::_getSDisableInterrupts();
-    if !initialized {
-        let first = header(0);
-        first.bytes = heap.size;
-        first.used = 0;
-        initialized = true;
-    }
-
-    let offset = 0;
-    while offset < heap.size {
-        let block = header(offset);
-        if block.used == 0 && block.bytes >= need {
-            let remaining = block.bytes - need;
-            if remaining >= sizeOf<Block>() + word {
-                let tail = header(offset + need);
-                tail.bytes = remaining;
-                tail.used = 0;
-                block.bytes = need;
-            }
-            block.used = 1;
-            let start = offset + sizeOf<Block>();
-            ::interrupt::_setS(status);
-            return heap[start..start + size];
-        }
-        offset = offset + block.bytes;
-    }
-    ::interrupt::_setS(status);
+  let heap = heap()
+  if size > heap.size {
     panic("Out of memory")
+  }
+
+  let alignedSize = ((size + sizeOf<Word>() - 1) / sizeOf<Word>()) * sizeOf<Word>()
+  let bytesNeeded = sizeOf<HeapBlockHeader>() + alignedSize
+
+  if bytesNeeded > heap.size {
+    panic("Out of memory")
+  }
+
+  // No interrupting delicate memory management.
+  let statusReg = ::interrupt::_getSDisableInterrupts()
+
+  if !initialized {
+    let first = HeapBlockHeader::readAtOffset(0)
+    first.size = heap.size
+    first.isUsed = false
+    initialized = true
+  }
+
+  let offset = 0
+  while offset < heap.size {
+    let block = HeapBlockHeader::readAtOffset(offset)
+
+    if !block.isUsed && block.size >= bytesNeeded {
+      // There is enough space in this block for our allocation.
+      let remaining = block.size - bytesNeeded
+
+      if remaining >= sizeOf<HeapBlockHeader>() + sizeOf<Word>() {
+        // There is enough space in this block after our current allocation to reuse it as a block in the future.
+        let tail = HeapBlockHeader::readAtOffset(offset + bytesNeeded)
+        tail.size = remaining
+        tail.isUsed = false
+        block.size = bytesNeeded
+      }
+
+      // Update this blocks info.
+      block.isUsed = true
+      let start = offset + sizeOf<HeapBlockHeader>()
+
+      ::interrupt::_setS(statusReg)
+
+      return heap[start..(start + size)]
+    }
+
+    offset = offset + block.size
+  }
+
+  // We didn't find a block, so freak out.
+  ::interrupt::_setS(statusReg)
+  panic("Out of memory")
 }
 
-// Walk from the base to reject interior pointers.
+/// Frees an allocation created by [allocBytes].
+/// Panics if passed a pointer that was not provisioned by [allocBytes].
+/// Empty allocations are checked and do nothing to the actual heap management.
+/// 
+/// !!! You almost definitely want to use [free] instead! !!!
 fn freePtr<T>(ptr: *T) {
-    let heap = heap();
+  // If the pointer is `emptyStorage`, this is a zero-sized allocation and we don't need to do anything.
+  if (ptr as *Word) == ((&emptyStorage) as *Word) {
+    return
+  }
 
-    let status = ::interrupt::_getSDisableInterrupts();
-    let offset = 0;
-    let previous = 0;
-    while initialized && offset < heap.size {
-        let block = header(offset);
-        if (ptr as Uint) == (block as Uint) + sizeOf<Block>() {
-            if block.used != 1 { break; }
-            block.used = 0;
-            if offset != 0 {
-                let left = header(previous);
-                if left.used == 0 {
-                    left.bytes = left.bytes + block.bytes;
-                    block = left;
-                    offset = previous;
-                }
-            }
-            let next = offset + block.bytes;
-            if next < heap.size {
-                let right = header(next);
-                if right.used == 0 {
-                    block.bytes = block.bytes + right.bytes;
-                }
-            }
-            ::interrupt::_setS(status);
-            return;
+  let heap = heap()
+  let statusReg = ::interrupt::_getSDisableInterrupts()
+
+  // We walk through own records of blocks so that we don't attempt to free interior pointers.
+  // We also hold onto the `previous` block so that we can merge empty blocks together.
+  let offset = 0
+  let previous = 0
+  while initialized && offset < heap.size {
+    let block = HeapBlockHeader::readAtOffset(offset)
+
+    if (ptr as *Word) == ((block as *Byte) + sizeOf<HeapBlockHeader>()) as *Word {
+      // This block matches `ptr`
+      if !block.isUsed {
+        // ... but the block claims it's not in use, so freat out.
+        break
+      }
+
+      // Update the record
+      block.isUsed = false
+
+      // If there's a previous block, try to merge this one into it.
+      if offset != previous {
+        let left = HeapBlockHeader::readAtOffset(previous)
+
+        if !left.isUsed {
+          left.size = left.size + block.size
+          block = left
+          offset = previous
         }
-        previous = offset;
-        offset = offset + block.bytes;
+      }
+
+      let next = offset + block.size
+
+      // If there's a next block, try to merge this one into it.
+      if next < heap.size {
+        let right = HeapBlockHeader::readAtOffset(next)
+        if !right.isUsed {
+          block.size = block.size + right.size
+        }
+      }
+
+      ::interrupt::_setS(statusReg)
+
+      return
     }
-    ::interrupt::_setS(status);
-    panic("Invalid or repeated free")
+
+    previous = offset
+    offset = offset + block.size
+  }
+
+  ::interrupt::_setS(statusReg)
+  panic("Invalid or repeated free")
+}
+
+@test fn emptyAllocationsNeedNoHeap() {
+  let bytes = allocBytes(0)
+  let words = alloc<Uint>(0)
+  assert(bytes.size == 0 && words.size == 0, "expected empty slices")
+  assert((bytes.ptr as Uint) != 0 && ((bytes.ptr as Uint) & 3) == 0, "aligned nonzero address")
+  freePtr(bytes.ptr)
+  free(words)
+  assert(!initialized, "zero bytes should not touch the heap")
+}
+
+@test fn zeroSizedElementsKeepTheirCount() {
+  let units = alloc<()>(5)
+  assert(units.size == 5, "unit count")
+  units[4] = ()
+  let last = units[4]
+  free(units)
+  assert(!initialized, "unit values should not touch the heap")
+}
+
+@test fn emptyAndLiveAllocationsCanBeFreedInAnyOrder() {
+  let first = alloc<Uint>(1)
+  first[0] = 42
+  let empty = allocBytes(0)
+  let other = alloc<()>(7)
+  free(empty)
+  assert(first[0] == 42, "live block changed")
+  free(first)
+  freePtr(other.ptr)
+  let all = allocBytes(heap().size - sizeOf<HeapBlockHeader>())
+  let zero = allocBytes(0)
+  free(zero)
+  free(all)
 }

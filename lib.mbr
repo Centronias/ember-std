@@ -16,7 +16,7 @@ mod collections {
   impl<T> Vector<T> {
     fn free(self): () = free(self.elements);
 
-    fn empty() = Self::new(1); // Can't allocate 0 :peepo-clown:
+    fn empty() = Self::new(0);
     fn new(size: Uint) = Self { elements: alloc(size), len: 0 };
 
     fn newFrom(elements: &T): Self {
@@ -82,4 +82,12 @@ mod ranges {
 
     fn overlaps(self, o: Urange) = self.start <= o.end() && o.start <= self.end();
   }
+}
+
+@test fn emptyVectorGrowsOnFirstAppend() {
+  let v = collections::Vector<Uint>::empty();
+  assert(v.elements.size == 0, "empty capacity");
+  v.append([42][..]);
+  assert(v.len == 1 && v.elements[0] == 42, "first append");
+  v.free();
 }
