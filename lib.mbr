@@ -5,6 +5,9 @@ mod string;
 mod interrupt;
 
 mod collections {
+  mod linkedList;
+  export linkedList::LinkedList;
+
   use ::mem::*;
 
   /// A managed, resizeable slice of [T]s.
