@@ -17,8 +17,8 @@ asm fn _getSDisableInterrupts(): Uint {
 /// Runs and returns the yield value of [action], with interrupts disabled.
 /// !!! Nonlocal returns out of `action` _will_ break interrupts! !!!
 inline fn criticalSection<T>(action: () -> T): T {
-  let s = _getSDisableInterrupts();
-  let ret = action();
-  _setS(s);
+  let s = _getSDisableInterrupts()
+  let ret = action()
+  _setS(s)
   ret
 }

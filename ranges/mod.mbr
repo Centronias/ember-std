@@ -1,0 +1,22 @@
+/// A range of [Uint]s, containing 1 or more numbers.
+// Not "URange" to parallel `Uint`.
+// Defined by _length_ rather than with an `end` because it prevents "end < start" issues at the typesystem level.
+struct Urange {
+  start: Uint,
+  len: Uint,
+}
+impl Urange {
+  fn new(start: Uint, len: Uint) = Self { start, len }
+
+  /// Panics if [end] < [start].
+  fn newWithEnd(start: Uint, end: Uint): Self {
+    if end < start {
+      panic("end is less than start, range would have negative size")
+    }
+    Self::new(start, end - start)
+  }
+
+  fn end(self) = self.start + self.len
+
+  fn overlaps(self, o: Urange) = self.start <= o.end() && o.start <= self.end()
+}
