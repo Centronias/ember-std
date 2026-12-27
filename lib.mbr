@@ -3,5 +3,6 @@
 mod collections
 mod mem
 mod interrupt
+mod option
 mod ranges
 mod string
