@@ -1,0 +1,77 @@
+use super::{alloc, asSlice, free}
+
+/// One heap allocation containing a [T]. Its address stays stable until
+/// [free] or [intoInner]. Copying a Box only copies its pointer. Keep one
+/// owner and release it exactly once. Never free a borrowed [ptr].
+struct Box<T> {
+    ptr: *T,
+}
+
+impl<T> Box<T> {
+    /// Allocates storage and copies [value] into it. Pointers inside [value]
+    /// still refer to their original targets.
+    fn new(value: T): Self {
+        // The allocator rejects zero bytes. Give even a zero-sized value
+        // a distinct, releasable address.
+        let ptr = if sizeOf<T>() == 0 {
+            alloc<Byte>(1).ptr as *T
+        } else {
+            alloc<T>(1).ptr
+        }
+        // A one-element slice also supports T = (), whose *() is opaque.
+        asSlice(ptr)[0] = value
+        Self { ptr }
+    }
+
+    /// Returns a copy of the stored value.
+    fn get(self): T = asSlice(self.ptr)[0]
+
+    /// Writes [value] in place and returns the previous value.
+    fn replace(self, value: T): T {
+        let slot = asSlice(self.ptr)
+        let old = slot[0]
+        slot[0] = value
+        old
+    }
+
+    /// Returns the value and releases its storage. Invalidates every alias.
+    fn intoInner(self): T {
+        let value = self.get()
+        self.free()
+        value
+    }
+
+    /// Releases only the box itself. Clean up any resources in [T] first.
+    /// The box and all pointers to its contents become invalid.
+    fn free(self) {
+        free(asSlice(self.ptr))
+    }
+}
+
+@test fn replacesInPlace() {
+    let b = Box::new(7)
+    let borrowed = b.ptr
+    assert(b.replace(9) == 7, "previous value")
+    assert(b.ptr == borrowed && *borrowed == 9, "stable address")
+    *borrowed = 11
+    assert(b.get() == 11, "write through pointer")
+    b.free()
+}
+
+@test fn extractsBeforeFreeing() {
+    let b = Box::new((4, 5))
+    let address = b.ptr as Uint
+    let pair = b.intoInner()
+    let other = Box::new((10, 20))
+    assert(other.ptr as Uint == address, "first-fit allocator should reuse the block")
+    assert(pair.0 == 4 && pair.1 == 5, "copy survives reuse")
+    other.free()
+}
+
+@test fn supportsSmallAndZeroSizedValues() {
+    let narrow = Box::new(255 as Byte)
+    let empty = Box::new(())
+    assert(narrow.get() == 255, "byte")
+    empty.intoInner()
+    narrow.free()
+}

@@ -1,6 +1,10 @@
 use ::ranges::Urange;
 
 mod allocator;
+
+mod box;
+export box::Box;
+
 mod _internal {
     // Makes a slice of the given `size` at the given `ptr` location.
     asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
