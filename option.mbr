@@ -1,71 +1,71 @@
 /// A value that can be absent. [None] carries no payload.
 enum Option<T> {
-    None,
-    Some(T),
+  None,
+  Some(T),
 }
 
 impl<T> Option<T> {
-    fn isSome(self): Bool = switch self {
-        Option::Some -> true,
-        Option::None -> false,
-    }
+  fn isSome(self): Bool = switch self {
+    Option::Some -> true,
+    Option::None -> false,
+  }
 
-    fn isNone(self): Bool = !self.isSome()
+  fn isNone(self): Bool = !self.isSome()
 
-    /// Returns the value. Panics on [None].
-    fn unwrap(self): T = switch self {
-        Option::Some -> self.0,
-        Option::None -> panic("Called unwrap on None"),
-    }
+  /// Returns the value. Panics on [None].
+  fn unwrap(self): T = switch self {
+    Option::Some -> self.0,
+    Option::None -> panic("Called unwrap on None"),
+  }
 
-    /// [fallback] is evaluated even when a value is present.
-    fn unwrapOr(self, fallback: T): T = switch self {
-        Option::Some -> self.0,
-        Option::None -> fallback,
-    }
+  /// [fallback] is evaluated even when a value is present.
+  fn unwrapOr(self, fallback: T): T = switch self {
+    Option::Some -> self.0,
+    Option::None -> fallback,
+  }
 
-    /// Applies [transform] only to a present value.
-    inline fn map<U>(self, transform: (T) -> U): Option<U> = switch self {
-        Option::Some -> Option<U>::Some(transform(self.0)),
-        Option::None -> Option<U>::None,
-    }
+  /// Applies [transform] only to a present value.
+  inline fn map<U>(self, transform: (T) -> U): Option<U> = switch self {
+    Option::Some -> Option<U>::Some(transform(self.0)),
+    Option::None -> Option<U>::None,
+  }
 
-    /// Chains a fallible lookup without nesting two options.
-    inline fn andThen<U>(self, lookup: (T) -> Option<U>): Option<U> = switch self {
-        Option::Some -> lookup(self.0),
-        Option::None -> Option<U>::None,
-    }
+  /// Chains a fallible lookup without nesting two options.
+  inline fn andThen<U>(self, lookup: (T) -> Option<U>): Option<U> = switch self {
+    Option::Some -> lookup(self.0),
+    Option::None -> Option<U>::None,
+  }
 }
 
 @test fn distinguishesNoneFromZero() {
-    let absent: Option<Uint> = Option::None
-    let zero = Option::Some(0)
-    assert(absent.isNone() && !absent.isSome(), "absent")
-    assert(zero.isSome() && !zero.isNone(), "present")
-    assert(absent.unwrapOr(42) == 42, "fallback")
-    assert(zero.unwrap() == 0 && zero.unwrapOr(42) == 0, "zero is a value")
+  let absent: Option<Uint> = Option::None
+  let zero = Option::Some(0)
+  assert(absent.isNone() && !absent.isSome(), "absent")
+  assert(zero.isSome() && !zero.isNone(), "present")
+  assert(absent.unwrapOr(42) == 42, "fallback")
+  assert(zero.unwrap() == 0 && zero.unwrapOr(42) == 0, "zero is a value")
 }
 
 @test fn transformsOnlyPresentValues() {
-    let present = Option::Some(7)
-    let absent: Option<Uint> = Option::None
-    let calls = 0
-    let mapped = present.map<Bool> { calls = calls + 1; it == 7 }
-    let skipped = absent.map<Bool> { calls = calls + 1; false }
-    assert(calls == 1 && mapped.unwrap() && skipped.isNone(), "map")
-    let missing = present.andThen<Uint> { Option<Uint>::None }
-    let found = present.andThen<Uint> { Option::Some(it + 1) }
-    assert(missing.isNone() && found.unwrap() == 8, "andThen")
+  let present = Option::Some(7)
+  let absent: Option<Uint> = Option::None
+  let calls = 0
+  let mapped = present.map<Bool> { calls = calls + 1; it == 7 }
+  let skipped = absent.map<Bool> { calls = calls + 1; false }
+  assert(calls == 1 && mapped.unwrap() && skipped.isNone(), "map")
+  let missing = present.andThen<Uint> { Option<Uint>::None }
+  let found = present.andThen<Uint> { Option::Some(it + 1) }
+  assert(missing.isNone() && found.unwrap() == 8, "andThen")
 }
 
 @test fn supportsCompositeValues() {
-    let pair = Option::Some((7, true))
-    let (n, flag) = pair.unwrap()
-    assert(n == 7 && flag, "tuple payload")
+  let pair = Option::Some((7, true))
+  let (n, flag) = pair.unwrap()
+  assert(n == 7 && flag, "tuple payload")
 }
 
 @test fn supportsUnit() {
-    let value = Option::Some(())
-    assert(value.isSome(), "Some(()) differs from None")
-    value.unwrap()
+  let value = Option::Some(())
+  assert(value.isSome(), "Some(()) differs from None")
+  value.unwrap()
 }
