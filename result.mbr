@@ -43,7 +43,7 @@ impl<T, E> Result<T, E> {
   }
 
   /// Runs [next] only on success. The first error wins.
-  inline fn andThen<U>(self, next: (T) -> Result<U, E>): Result<U, E> = switch self {
+  inline fn flatMap<U>(self, next: (T) -> Result<U, E>): Result<U, E> = switch self {
     Result::Ok -> next(self.0),
     Result::Err -> Result<U, E>::Err(self.0),
   }
@@ -75,11 +75,11 @@ impl<T, E> Result<T, E> {
   let first: Result<Uint, (Uint, Uint)> = Result::Err((1, 2))
   let success: Result<Uint, (Uint, Uint)> = Result::Ok(7)
   let calls = 0
-  let a = first.andThen<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Ok(it) }
-  let b = success.andThen<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Err((it, 3)) }
+  let a = first.flatMap<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Ok(it) }
+  let b = success.flatMap<Uint> { calls = calls + 1; Result<Uint, (Uint, Uint)>::Err((it, 3)) }
   let (x, y) = a.unwrapErr()
   let (z, w) = b.unwrapErr()
-  assert(calls == 1 && x == 1 && y == 2 && z == 7 && w == 3, "andThen")
+  assert(calls == 1 && x == 1 && y == 2 && z == 7 && w == 3, "flatMap")
 }
 
 @test fn supportsUnitSuccess() {
