@@ -85,9 +85,9 @@ mod ranges {
 }
 
 @test fn emptyVectorGrowsOnFirstAppend() {
-    let v = collections::Vector<Uint>::empty();
-    assert(v.elements.size == 0, "empty capacity");
-    v.append([42][..]);
-    assert(v.len == 1 && v.elements[0] == 42, "first append");
-    v.free();
+  let v = collections::Vector<Uint>::empty();
+  assert(v.elements.size == 0, "empty capacity");
+  v.append([42][..]);
+  assert(v.len == 1 && v.elements[0] == 42, "first append");
+  v.free();
 }
