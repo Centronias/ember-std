@@ -2,6 +2,7 @@
 
 mod mem;
 mod string;
+mod option;
 mod interrupt;
 
 mod collections {
