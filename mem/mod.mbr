@@ -86,12 +86,16 @@ impl<T> NotNullPtr<T> {
     Option::Some(Self { t })
   }
   
+//  @deref // TODO When compiler supports.
+  inline fn deref(self) = self.t
+  
   inline fn allocating(provider: () -> T) = Self::new(allocValue(provider))
 
-  inline fn asInner(self): *T = self.t
+  inline fn asInner(self): *T = self.deref()
   inline fn asNullable(self): NullablePtr<T> = Option::Some(*self)
 }
 
+/// A wrapper for [*T] which forces you to reckon with the possibility that it's null.
 typealias NullablePtr<T> = Option<NotNullPtr<T>>
 impl<T> NullablePtr<T> {
   inline fn null(): Self = Option::None

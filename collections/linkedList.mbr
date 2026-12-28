@@ -20,7 +20,7 @@ struct LinkedList<T> {
   tail: NullablePtr<Node<T>>,
   len: Uint,
 }
-
+// A ton of `unwrap`s in here should be obviated by better coding.
 impl<T> LinkedList<T> {
   /// Creates an empty list without allocating.
   fn empty() = Self {
@@ -67,8 +67,8 @@ impl<T> LinkedList<T> {
     self.len = self.len + 1
   }
 
-  fn front(self): *T = &self.head.unwrap().asInner().value
-  fn back(self): *T = &self.tail.unwrap().asInner().value
+  fn front(self): Option<*T> = self.head.map { &it.asInner().value }
+  fn back(self): Option<*T> = self.tail.map { &it.asInner().value }
 
   /// Removes and returns the first value. Returns [Option::None] if the list is empty.
   fn popFront(self): Option<T> {
@@ -138,9 +138,9 @@ mod _test {
     list.pushBack(2)
     list.pushFront(1)
     list.pushBack(3)
-    assert(list.len == 3 && *list.front() == 1 && *list.back() == 3, "ends")
+    assert(list.len == 3 && *list.front().unwrap() == 1 && *list.back().unwrap() == 3, "ends")
     assert(list.popBack().unwrap() == 3 && list.popFront().unwrap() == 1, "mixed pops")
-    assert(*list.front() == 2 && *list.back() == 2, "one remaining")
+    assert(*list.front().unwrap() == 2 && *list.back().unwrap() == 2, "one remaining")
     assert(list.popFront().unwrap() == 2 && list.isEmpty(), "last from front")
     list.pushFront(4)
     assert(list.popBack().unwrap() == 4 && list.isEmpty(), "last from back")
