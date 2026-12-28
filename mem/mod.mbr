@@ -83,7 +83,7 @@ impl<T> NotNullPtr<T> {
   fn new(t: *T): Option<Self> = if t == 0 as *T {
     Option::None
   } else {
-    Option::Some(t)
+    Option::Some(Self { t })
   }
   
   inline fn allocating(provider: () -> T) = Self::new(allocValue(provider))
