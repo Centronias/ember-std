@@ -1,4 +1,5 @@
 use ::ranges::Urange
+use ::option::Option;
 
 mod allocator
 mod _internal {
@@ -73,27 +74,59 @@ fn shallowCopy<T>(slice: &T): &T {
   ret
 }
 
-@test fn copyWithoutStorage() {
-  let empty = allocSlice<Uint>(0)
-  let copy = shallowCopy(empty)
-  assert(copy.size == 0, "empty copy")
-  freeSlice(empty)
-  freeSlice(copy)
+/// A definitely not-null pointer to a [T]. Unless somebody constructs it manually lmao.
+@invalid(Self { t: 0 as *T })
+struct NotNullPtr<T> {
+  t: *T
+}
+impl<T> NotNullPtr<T> {
+  fn new(t: *T): Option<Self> = if t == 0 as *T {
+    Option::None
+  } else {
+    Option::Some(Self { t })
+  }
+  
+//  @deref // TODO When compiler supports.
+  inline fn deref(self) = self.t
+  
+  inline fn allocating(provider: () -> T) = Self::new(allocValue(provider))
 
-  let units = allocSlice<()>(3)
-  let more = shallowCopy(units)
-  assert(more.size == 3, "unit copy")
-  freeSlice(units)
-  freeSlice(more)
+  inline fn asInner(self): *T = self.deref()
+  inline fn asNullable(self): NullablePtr<T> = Option::Some(*self)
 }
 
-@test fn copyAllocatedWords() {
-  let src = allocSlice<Uint>(2)
-  let dest = allocSlice<Uint>(2)
-  src[0] = 42
-  src[1] = 43
-  copySlice(src, dest)
-  assert(dest[0] == 42 && dest[1] == 43, "copy both words")
-  freeSlice(src)
-  freeSlice(dest)
+/// A wrapper for [*T] which forces you to reckon with the possibility that it's null.
+typealias NullablePtr<T> = Option<NotNullPtr<T>>
+impl<T> NullablePtr<T> {
+  inline fn null(): Self = Option::None
+  inline fn isNull(self) = self.isNone()
+}
+
+mod _tests {
+  use super::*
+
+  @test fn copyWithoutStorage() {
+    let empty = allocSlice<Uint>(0)
+    let copy = shallowCopy(empty)
+    assert(copy.size == 0, "empty copy")
+    freeSlice(empty)
+    freeSlice(copy)
+
+    let units = allocSlice<()>(3)
+    let more = shallowCopy(units)
+    assert(more.size == 3, "unit copy")
+    freeSlice(units)
+    freeSlice(more)
+  }
+
+  @test fn copyAllocatedWords() {
+    let src = allocSlice<Uint>(2)
+    let dest = allocSlice<Uint>(2)
+    src[0] = 42
+    src[1] = 43
+    copySlice(src, dest)
+    assert(dest[0] == 42 && dest[1] == 43, "copy both words")
+    freeSlice(src)
+    freeSlice(dest)
+  }
 }
