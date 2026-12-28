@@ -10,8 +10,8 @@ mod _internal {
   }
 }
 
-use allocator::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
-export self::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
+use allocator::{Allocator, initGlobal, alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
+export self::{Allocator, initGlobal, alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
 
 impl Word {
   ///Returns whether the given [bitNumberFromRight] in the receiver word is set.

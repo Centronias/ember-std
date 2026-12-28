@@ -1,188 +1,191 @@
 use super::_internal::*
 
-/// Allocates and returns a pointer to a region of heap memory big enough to hold [size] [T]s.
-/// This region of memory is NOT initialized.
-/// This is a typed variant of [allocBytes].
-/// Memory allocated in this way should be cleaned up with [free].
-fn alloc<T>(size: Uint): *T {
-  let width = sizeOf<T>()
-  // Check before multiplying so a large request cannot wrap into a small one.
-  if width != 0 && size > 0xFFFFFFFF / width { panic("Out of memory") }
-  allocBytes(width * size) as *T
+/// A handle to one region of writable RAM. Copies share the same block headers.
+/// Keep the storage alive and exclusive to this allocator until all allocations are freed.
+struct Allocator {
+  base: *Byte,
+  size: Uint,
 }
 
-/// Allocates and returns a pointer to one [T], initialized with [init].
-/// Memory allocated in this way should be cleaned up with [free].
+/// Each block starts with its total byte count, including this header.
+struct HeapBlockHeader {
+  size: Uint,
+  isUsed: Bool,
+}
+
+/// Empty allocations share an aligned address and need no block.
+static emptyStorage: Uint = 0
+
+fn byteCount<T>(size: Uint): Uint {
+  let width = sizeOf<T>()
+  // Check the Uint product before multiplying. The allocator checks the region limit.
+  if width != 0 && size > 0xFFFFFFFF / width { panic("Out of memory") }
+  width * size
+}
+
+impl Allocator {
+  /// Formats [region] as one free block. Both ends must be word aligned.
+  /// Call once per region. Reinitializing live storage destroys its allocation records.
+  /// If [region] comes from `heap()`, use [initGlobal] first to keep global allocations elsewhere.
+  fn new(region: &Byte): Self {
+    let word = sizeOf<Word>()
+    let start = region.ptr as Uint
+    if start % word != 0 || region.size % word != 0 {
+      panic("Allocator region must be word aligned")
+    }
+    if region.size < sizeOf<HeapBlockHeader>() + word || start + region.size < start {
+      panic("Invalid allocator region")
+    }
+    let first = region.ptr as *HeapBlockHeader
+    first.size = region.size
+    first.isUsed = false
+    Self { base: region.ptr, size: region.size }
+  }
+
+  /// Allocates space for [size] uninitialized elements. Free it with this allocator.
+  fn alloc<T>(self, size: Uint): *T = self.allocBytes(byteCount<T>(size)) as *T
+
+  /// Allocates one element and runs [init] once, after leaving the critical section.
+  inline fn allocValue<T>(self, init: () -> T): *T {
+    let ptr = self.allocBytes(sizeOf<T>()) as *T
+    *ptr = init()
+    ptr
+  }
+
+  /// Allocates [size] uninitialized elements and preserves the element count.
+  inline fn allocSlice<T>(self, size: Uint): &T = sliceFromRawParts(self.alloc<T>(size), size)
+
+  /// Returns the initialized element as a one-element slice.
+  inline fn allocSliceValue<T>(self, init: () -> T): &T = sliceFromRawParts(self.allocValue(init), 1)
+
+  /// Frees an allocation starting at [ptr] in this region.
+  inline fn free<T>(self, ptr: *T) = self.freePtr(ptr as *Byte)
+
+  /// Frees the entire allocation starting at the first element of [slice].
+  inline fn freeSlice<T>(self, slice: &T) = self.freePtr(slice.ptr as *Byte)
+
+  fn blockAt(self, offset: Uint): *HeapBlockHeader = (self.base + offset) as *HeapBlockHeader
+
+  /// Returns word-aligned storage for [size] bytes. Panics if no free block fits.
+  fn allocBytes(self, size: Uint): *Byte {
+    if size == 0 { return (&emptyStorage) as *Byte }
+
+    let header = sizeOf<HeapBlockHeader>()
+    let word = sizeOf<Word>()
+    // The region and header are word multiples, so the rounded size also fits.
+    if size > self.size - header { panic("Out of memory") }
+    let alignedSize = ((size + word - 1) / word) * word
+    let bytesNeeded = header + alignedSize
+
+    let statusReg = ::interrupt::_getSDisableInterrupts()
+    let offset = 0
+    while offset < self.size {
+      let block = self.blockAt(offset)
+      if !block.isUsed && block.size >= bytesNeeded {
+        let remaining = block.size - bytesNeeded
+        // Only split if the tail can hold a header and at least one word.
+        if remaining >= header + word {
+          let tail = self.blockAt(offset + bytesNeeded)
+          tail.size = remaining
+          tail.isUsed = false
+          block.size = bytesNeeded
+        }
+        block.isUsed = true
+        ::interrupt::_setS(statusReg)
+        return self.base + offset + header
+      }
+      offset = offset + block.size
+    }
+
+    ::interrupt::_setS(statusReg)
+    panic("Out of memory")
+  }
+
+  fn freePtr(self, ptr: *Byte) {
+    if ptr == ((&emptyStorage) as *Byte) { return }
+
+    let statusReg = ::interrupt::_getSDisableInterrupts()
+    // Walk from the region start so interior pointers cannot impersonate a block.
+    let offset = 0
+    let previous = 0
+    while offset < self.size {
+      let block = self.blockAt(offset)
+      if ptr == self.base + offset + sizeOf<HeapBlockHeader>() {
+        if !block.isUsed { break }
+        block.isUsed = false
+
+        // Merge left first, then find the right neighbor from the combined block.
+        if offset != previous {
+          let left = self.blockAt(previous)
+          if !left.isUsed {
+            left.size = left.size + block.size
+            block = left
+            offset = previous
+          }
+        }
+        let next = offset + block.size
+        if next < self.size {
+          let right = self.blockAt(next)
+          if !right.isUsed { block.size = block.size + right.size }
+        }
+        ::interrupt::_setS(statusReg)
+        return
+      }
+      previous = offset
+      offset = offset + block.size
+    }
+    ::interrupt::_setS(statusReg)
+    panic("Invalid or repeated free")
+  }
+}
+
+// A valid region has room for at least one block, so size zero means unset.
+static global: Allocator = Allocator { base: 0 as *Byte, size: 0 }
+
+/// Selects the region used by the global allocation functions and collections.
+/// Call once before the first nonempty global allocation. Otherwise they use all of `heap()`.
+/// When partitioning `heap()`, reserve the global part first and keep the regions disjoint.
+fn initGlobal(region: &Byte) {
+  ::interrupt::criticalSection {
+    if global.size != 0 { panic("Global allocator already initialized") }
+    global = Allocator::new(region)
+  }
+}
+
+/// Allocates [size] bytes from the global region.
+fn allocBytes(size: Uint): *Byte {
+  if size != 0 && global.size == 0 {
+    ::interrupt::criticalSection {
+      // An interrupt could have initialized the allocator since the first check.
+      if global.size == 0 { global = Allocator::new(heap()) }
+    }
+  }
+  global.allocBytes(size)
+}
+
+/// Allocates space for [size] uninitialized elements on the global heap.
+fn alloc<T>(size: Uint): *T = allocBytes(byteCount<T>(size)) as *T
+
+/// Allocates one element on the global heap and initializes it with [init].
 inline fn allocValue<T>(init: () -> T): *T {
-  // No multiplication overflow check because we're definitely dealing with just one element.
   let ptr = allocBytes(sizeOf<T>()) as *T
   *ptr = init()
   ptr
 }
 
-/// Frees the memory at [ptr]. The range of memory to free depends on the original allocation.
-/// Panics if the pointed-to-memory was not allocated by [allocBytes] or its wrappers.
-inline fn free<T>(ptr: *T) = freePtr(ptr as *Byte)
-
-/// [alloc], but returns a slice with the allocation's size preserved.
-/// Memory allocated in this way should be cleaned up with [freePtr] or one of its wrappers.
+/// Returns [size] uninitialized elements on the global heap.
 inline fn allocSlice<T>(size: Uint): &T = sliceFromRawParts(alloc<T>(size), size)
 
-/// [allocValue], but returns a single-element slice.
-/// Memory allocated in this way should be cleaned up with [freePtr] or one of its wrappers.
+/// Returns one initialized element on the global heap.
 inline fn allocSliceValue<T>(init: () -> T): &T = sliceFromRawParts(allocValue(init), 1)
 
-/// Frees the allocation starting at [slice]. The range of memory to free depends on the original allocation.
-/// Panics if the pointed-to-memory is not the start of an allocation by [allocBytes] or its wrappers.
+/// Frees a global allocation starting at [ptr].
+inline fn free<T>(ptr: *T) = freePtr(ptr)
+
+/// Frees the global allocation starting at the first element of [slice].
 inline fn freeSlice<T>(slice: &T) = freePtr(slice.ptr)
 
-/// This static's address is the sentinel address for zero-sized allocations.
-static emptyStorage: Uint = 0
-static initialized: Bool = false
-
-/// Describes a contiguous stretch of memory in the heap.
-struct HeapBlockHeader {
-  /// Size of this block, in bytes, including the space used by this header struct.
-  size: Uint,
-  /// Whether or not this block is is use
-  isUsed: Bool,
-}
-impl HeapBlockHeader {
-  fn readAtOffset(offset: Uint): *Self {
-  (heap().ptr + offset) as *Self
-  }
-}
-
-/// Returns a pointer to an aligned region of the heap which can accomodate [size] bytes.
-/// Empty allocations share a pointer to [emtpyStorage].
-/// 
-/// !!! You almost definitely want to use [alloc] instead! !!!
-// TODO Fallible allocations?
-fn allocBytes(size: Uint): *Byte {
-  // Return the sentinel address for zero-sized allocs.
-  if size == 0 {
-    return (&emptyStorage) as *Byte
-  }
-
-  let heap = heap()
-  if size > heap.size {
-    panic("Out of memory")
-  }
-
-  let alignedSize = ((size + sizeOf<Word>() - 1) / sizeOf<Word>()) * sizeOf<Word>()
-  let bytesNeeded = sizeOf<HeapBlockHeader>() + alignedSize
-
-  if bytesNeeded > heap.size {
-    panic("Out of memory")
-  }
-
-  // No interrupting delicate memory management.
-  let statusReg = ::interrupt::_getSDisableInterrupts()
-
-  if !initialized {
-    let first = HeapBlockHeader::readAtOffset(0)
-    first.size = heap.size
-    first.isUsed = false
-    initialized = true
-  }
-
-  let offset = 0
-  while offset < heap.size {
-    let block = HeapBlockHeader::readAtOffset(offset)
-
-    if !block.isUsed && block.size >= bytesNeeded {
-      // There is enough space in this block for our allocation.
-      let remaining = block.size - bytesNeeded
-
-      if remaining >= sizeOf<HeapBlockHeader>() + sizeOf<Word>() {
-        // There is enough space in this block after our current allocation to reuse it as a block in the future.
-        let tail = HeapBlockHeader::readAtOffset(offset + bytesNeeded)
-        tail.size = remaining
-        tail.isUsed = false
-        block.size = bytesNeeded
-      }
-
-      // Update this blocks info.
-      block.isUsed = true
-      let start = offset + sizeOf<HeapBlockHeader>()
-
-      ::interrupt::_setS(statusReg)
-
-      return heap[start..(start + size)].ptr
-    }
-
-    offset = offset + block.size
-  }
-
-  // We didn't find a block, so freak out.
-  ::interrupt::_setS(statusReg)
-  panic("Out of memory")
-}
-
-/// Frees an allocation created by [allocBytes].
-/// Panics if passed a pointer that was not provisioned by [allocBytes].
-/// Empty allocations are checked and do nothing to the actual heap management.
-/// 
-/// !!! You almost definitely want to use [free] instead! !!!
-fn freePtr<T>(ptr: *T) {
-  // If the pointer is `emptyStorage`, this is a zero-sized allocation and we don't need to do anything.
-  if (ptr as *Word) == ((&emptyStorage) as *Word) {
-    return
-  }
-
-  let heap = heap()
-  let statusReg = ::interrupt::_getSDisableInterrupts()
-
-  // We walk through own records of blocks so that we don't attempt to free interior pointers.
-  // We also hold onto the `previous` block so that we can merge empty blocks together.
-  let offset = 0
-  let previous = 0
-  while initialized && offset < heap.size {
-    let block = HeapBlockHeader::readAtOffset(offset)
-
-    if (ptr as *Word) == ((block as *Byte) + sizeOf<HeapBlockHeader>()) as *Word {
-      // This block matches `ptr`
-      if !block.isUsed {
-        // ... but the block claims it's not in use, so freat out.
-        break
-      }
-
-      // Update the record
-      block.isUsed = false
-
-      // If there's a previous block, try to merge this one into it.
-      if offset != previous {
-        let left = HeapBlockHeader::readAtOffset(previous)
-
-        if !left.isUsed {
-          left.size = left.size + block.size
-          block = left
-          offset = previous
-        }
-      }
-
-      let next = offset + block.size
-
-      // If there's a next block, try to merge this one into it.
-      if next < heap.size {
-        let right = HeapBlockHeader::readAtOffset(next)
-        if !right.isUsed {
-          block.size = block.size + right.size
-        }
-      }
-
-      ::interrupt::_setS(statusReg)
-
-      return
-    }
-
-    previous = offset
-    offset = offset + block.size
-  }
-
-  ::interrupt::_setS(statusReg)
-  panic("Invalid or repeated free")
-}
+fn freePtr<T>(ptr: *T) = global.freePtr(ptr as *Byte)
 
 @test fn valueAllocationsRunEachInitializerOnce() {
   let calls = 0
@@ -209,7 +212,7 @@ fn freePtr<T>(ptr: *T) {
   assert((bytes as Uint) != 0 && ((bytes as Uint) & 3) == 0, "aligned nonzero address")
   freePtr(bytes)
   freeSlice(words)
-  assert(!initialized, "zero bytes should not touch the heap")
+  assert(global.size == 0, "zero bytes should not touch the heap")
 }
 
 @test fn zeroSizedElementsKeepTheirCount() {
@@ -218,7 +221,7 @@ fn freePtr<T>(ptr: *T) {
   units[4] = ()
   let last = units[4]
   freeSlice(units)
-  assert(!initialized, "unit values should not touch the heap")
+  assert(global.size == 0, "unit values should not touch the heap")
 }
 
 @test fn emptyAndLiveAllocationsCanBeFreedInAnyOrder() {
@@ -234,4 +237,73 @@ fn freePtr<T>(ptr: *T) {
   let zero = allocBytes(0)
   free(zero)
   free(all)
+}
+
+@test fn adjacentRegionsReuseTheirOwnBlocks() {
+  let ram = heap()
+  let left = Allocator::new(ram[..128])
+  let right = Allocator::new(ram[128..256])
+  let a = left.alloc<Uint>(1)
+  let b = right.allocValue<Uint> { 42 }
+  *a = 19
+  assert((a as Uint) < ((ram.ptr + 128) as Uint), "left allocation crossed the boundary")
+  assert((b as Uint) >= ((ram.ptr + 128) as Uint), "right allocation below its region")
+  let middle = left.allocBytes(5)
+  let end = left.allocSlice<Byte>(3)
+  left.free(a)
+  left.freeSlice(end)
+  left.free(middle)
+  let all = left.allocSlice<Byte>(128 - sizeOf<HeapBlockHeader>())
+  all[all.size - 1] = 17
+  assert(all.ptr == (a as *Byte), "expected the entire left region back")
+  assert(*b == 42, "coalescing damaged a live neighbor")
+  right.free(b)
+  left.freeSlice(all)
+}
+
+@test fn allocatorCopiesShareBlockHeaders() {
+  let storage: &16 Uint = [0; 16]
+  let region = sliceFromRawParts<Byte>(storage.ptr as *Byte, sizeOf<Uint>() * storage.size)
+  let arena = Allocator::new(region)
+  let other = arena
+  let a = arena.allocValue<Uint> { 1 }
+  let calls = 0
+  let b = other.allocSliceValue<Uint> {
+    calls = calls + 1
+    *a + 1
+  }
+  assert(*a == 1 && b[0] == 2 && calls == 1, "copy reset the region or ran the initializer twice")
+  other.free(a)
+  arena.freeSlice(b)
+}
+
+@test fn partitionedGlobalHeap() {
+  let ram = heap()
+  let empty = allocSlice<()>(5)
+  initGlobal(ram[128..256])
+  let local = Allocator::new(ram[..128])
+  let a = local.allocSlice<Uint>(2)
+  let b = allocSlice<Uint>(2)
+  a[0] = 17
+  b[0] = 42
+  assert((b.ptr as Uint) >= ((ram.ptr + 128) as Uint), "global heap ignored the supplied start")
+  assert((b.ptr as Uint) < ((ram.ptr + 256) as Uint), "global heap ignored the supplied end")
+  assert(a[0] == 17, "allocations overlap")
+  let units = local.allocSlice<()>(12)
+  assert(units.size == 12, "zero-sized element count")
+  local.freeSlice(units)
+  freeSlice(empty)
+  local.freeSlice(a)
+  freeSlice(b)
+}
+
+@test fn nonzeroStorageKeepsItsBoundaryWords() {
+  let ram = [0x12345678; 8]
+  let bytes = sliceFromRawParts<Byte>(ram.ptr as *Byte, sizeOf<Uint>() * ram.size)
+  let arena = Allocator::new(bytes[4..28])
+  let data = arena.allocSlice<Byte>(24 - sizeOf<HeapBlockHeader>())
+  data[0] = 1
+  data[data.size - 1] = 2
+  arena.freeSlice(data)
+  assert(ram[0] == 0x12345678 && ram[7] == 0x12345678, "changed memory outside the region")
 }
