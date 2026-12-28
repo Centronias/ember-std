@@ -126,6 +126,8 @@ impl<T> LinkedList<T> {
 }
 
 mod _test {
+  use super::*
+
   @test fn usesBothEnds() {
     let list = LinkedList<Uint>::empty()
     assert(list.isEmpty(), "starts empty")
