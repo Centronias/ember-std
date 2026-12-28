@@ -1,4 +1,5 @@
 use ::ranges::Urange
+use ::option::Option;
 
 mod allocator
 mod _internal {
@@ -13,12 +14,12 @@ use allocator::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
 export self::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
 
 ///Returns whether the given [bitNumberFromRight] in the receiver word is set.
-fn Word.isBitSet(self, bitNumberFromRight: Uint) = (*self & 1 << bitNumberFromRight) != 0
+fn Word::isBitSet(self, bitNumberFromRight: Uint) = (*self & 1 << bitNumberFromRight) != 0
 
 /// Returns the receiver's memory as exploded bytes. A receiver of the form `0x AA BB CC DD`
 /// yields `[0xAA, 0xBB, 0xCC, 0xDD]`
 /// The returned array points to the same memory as the receiver.
-fn Word.bytes(self): &4 Byte {
+fn Word::bytes(self): &4 Byte {
   let b = self as *Byte
   [b[3], b[2], b[1], b[0]]
 }
@@ -71,27 +72,55 @@ fn shallowCopy<T>(slice: &T): &T {
   ret
 }
 
-@test fn copyWithoutStorage() {
-  let empty = allocSlice<Uint>(0)
-  let copy = shallowCopy(empty)
-  assert(copy.size == 0, "empty copy")
-  freeSlice(empty)
-  freeSlice(copy)
+/// A definitely not-null pointer to a [T]. Unless somebody constructs it manually lmao.
+@invalid(Self { t: 0 as *T })
+struct NotNullPtr<T> {
+  t: *T
+}
+impl<T> NotNullPtr<T> {
+  fn new(t: *T): Option<Self> = if t == 0 as *T {
+    Option::None
+  } else {
+    Option::Some(t)
+  }
+  
+  inline fn allocating(provider: () -> T) = Self::new(allocValue(provider))
 
-  let units = allocSlice<()>(3)
-  let more = shallowCopy(units)
-  assert(more.size == 3, "unit copy")
-  freeSlice(units)
-  freeSlice(more)
+  inline fn asInner(self): *T = self.t
+  inline fn asNullable(self): NullablePtr<T> = Option::Some(*self)
 }
 
-@test fn copyAllocatedWords() {
-  let src = allocSlice<Uint>(2)
-  let dest = allocSlice<Uint>(2)
-  src[0] = 42
-  src[1] = 43
-  copySlice(src, dest)
-  assert(dest[0] == 42 && dest[1] == 43, "copy both words")
-  freeSlice(src)
-  freeSlice(dest)
+typealias NullablePtr<T> = Option<NotNullPtr<T>>
+impl<T> NullablePtr<T> {
+  inline fn null(): Self = Option::None
+  inline fn isNull(self) = self.isNone()
+}
+
+mod _tests {
+  use super::*
+
+  @test fn copyWithoutStorage() {
+    let empty = allocSlice<Uint>(0)
+    let copy = shallowCopy(empty)
+    assert(copy.size == 0, "empty copy")
+    freeSlice(empty)
+    freeSlice(copy)
+
+    let units = allocSlice<()>(3)
+    let more = shallowCopy(units)
+    assert(more.size == 3, "unit copy")
+    freeSlice(units)
+    freeSlice(more)
+  }
+
+  @test fn copyAllocatedWords() {
+    let src = allocSlice<Uint>(2)
+    let dest = allocSlice<Uint>(2)
+    src[0] = 42
+    src[1] = 43
+    copySlice(src, dest)
+    assert(dest[0] == 42 && dest[1] == 43, "copy both words")
+    freeSlice(src)
+    freeSlice(dest)
+  }
 }

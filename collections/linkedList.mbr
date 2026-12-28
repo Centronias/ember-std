@@ -1,33 +1,45 @@
-use ::mem::{alloc, free}
+use ::mem::{alloc, free, NullablePtr, NotNullPtr}
+use _impl::*;
+use ::option::Option;
 
-struct Node<T> {
-  prev: *Node<T>,
-  next: *Node<T>,
-  value: T,
+mod _impl {
+  use ::mem::NullablePtr;
+  
+  struct Node<T> {
+    prev: NullablePtr<Node<T>>,
+    next: NullablePtr<Node<T>>,
+    value: T,
+  }
 }
 
 /// A doubly linked list. Both ends take a constant number of link changes.
 /// The list owns its nodes. Copying it aliases those nodes, so keep a
 /// single owner and call [free] once when finished.
 struct LinkedList<T> {
-  head: *Node<T>,
-  tail: *Node<T>,
+  head: NullablePtr<Node<T>>,
+  tail: NullablePtr<Node<T>>,
   len: Uint,
 }
 
 impl<T> LinkedList<T> {
   /// Creates an empty list without allocating.
-  fn empty(): Self {
-    let end = 0 as *Node<T>
-    Self { head: end, tail: end, len: 0 }
+  fn empty() = Self {
+    head: NullablePtr<Node<T>>::null(),
+    tail: NullablePtr<Node<T>>::null(),
+    len: 0,
   }
 
   fn isEmpty(self): Bool = self.len == 0
 
   /// Adds [value] before the first element.
   fn pushFront(self, value: T) {
-    let node = alloc<Node<T>>(1)
-    *node = Node<T> { prev: 0 as *Node<T>, next: self.head, value }
+    let node = NotNullPtr<Node<T>>::allocating {
+      Node<T> {
+        prev: NullablePtr<Node<T>>::null(),
+        next: self.head,
+        value
+      }
+    }
     if self.isEmpty() {
       self.tail = node
     } else {
@@ -39,8 +51,13 @@ impl<T> LinkedList<T> {
 
   /// Adds [value] after the last element.
   fn pushBack(self, value: T) {
-    let node = alloc<Node<T>>(1)
-    *node = Node<T> { prev: self.tail, next: 0 as *Node<T>, value }
+    let node = NotNullPtr<Node<T>>::allocating {
+      Node<T> {
+        prev: NullablePtr<Node<T>>::null(),
+        next: self.head,
+        value
+      }
+    }
     if self.isEmpty() {
       self.head = node
     } else {
@@ -50,45 +67,36 @@ impl<T> LinkedList<T> {
     self.len = self.len + 1
   }
 
-  /// Copies the first value. Panics if the list is empty.
-  fn front(self): T {
-    if self.isEmpty() { panic("front on empty list") }
-    self.head.value
-  }
-
-  /// Copies the last value. Panics if the list is empty.
-  fn back(self): T {
-    if self.isEmpty() { panic("back on empty list") }
-    self.tail.value
-  }
+  fn front(self): *T = self.head.map { &it.value }
+  fn back(self): *T = self.tail.map { &it.value }
 
   /// Removes and returns the first value. Panics if the list is empty.
-  fn popFront(self): T {
+  fn popFront(self): Option<T> {
     let value = self.front()
     let removed = self.head
     self.head = removed.next
     self.len = self.len - 1
     if self.isEmpty() {
-      self.tail = 0 as *Node<T>
+      self.tail = NullablePtr<Node<T>>::null()
     } else {
-      self.head.prev = 0 as *Node<T>
+      self.head.prev = NullablePtr<Node<T>>::null()
     }
-    free(removed)
+    removed.map { free(it) }
     value
   }
 
   /// Removes and returns the last value. Panics if the list is empty.
-  fn popBack(self): T {
+  fn popBack(self): Option<T> {
     let value = self.back()
     let removed = self.tail
     self.tail = removed.prev
     self.len = self.len - 1
     if self.isEmpty() {
-      self.head = 0 as *Node<T>
+      self.head = NullablePtr<Node<T>>::null()
     } else {
-      self.tail.next = 0 as *Node<T>
+      self.tail.next = NullablePtr<Node<T>>::null()
     }
-    free(removed)
+    removed.map { free(it) }
     value
   }
 
@@ -96,7 +104,7 @@ impl<T> LinkedList<T> {
   /// through its pointer. Do not add or remove nodes during traversal.
   inline fn forEach(self, action: (*T) -> ()) {
     let node = self.head
-    while node as Uint != 0 {
+    while !node.isNull() {
       action(&node.value)
       node = node.next
     }
@@ -106,9 +114,9 @@ impl<T> LinkedList<T> {
   /// owned by elements before clearing them.
   fn clear(self) {
     let node = self.head
-    while node as Uint != 0 {
+    while !node.isNull() {
       let next = node.next
-      free(node)
+      node.map { free(it) }
       node = next
     }
     *self = Self::empty()
@@ -117,66 +125,68 @@ impl<T> LinkedList<T> {
   fn free(self) = self.clear()
 }
 
-@test fn usesBothEnds() {
-  let list = LinkedList<Uint>::empty()
-  assert(list.isEmpty(), "starts empty")
-  list.pushBack(2)
-  list.pushFront(1)
-  list.pushBack(3)
-  assert(list.len == 3 && list.front() == 1 && list.back() == 3, "ends")
-  assert(list.popBack() == 3 && list.popFront() == 1, "mixed pops")
-  assert(list.front() == 2 && list.back() == 2, "one remaining")
-  assert(list.popFront() == 2 && list.isEmpty(), "last from front")
-  list.pushFront(4)
-  assert(list.popBack() == 4 && list.isEmpty(), "last from back")
-  list.free()
-}
-
-@test fn visitsMutableValuesInOrder() {
-  let list = LinkedList<Uint>::empty()
-  let seen = 0
-  list.forEach { seen = seen + 1 }
-  list.pushFront(2)
-  list.pushFront(1)
-  list.pushBack(3)
-  list.forEach {
-    seen = seen * 10 + *it
-    *it = *it + 10
+mod _test {
+  @test fn usesBothEnds() {
+    let list = LinkedList<Uint>::empty()
+    assert(list.isEmpty(), "starts empty")
+    list.pushBack(2)
+    list.pushFront(1)
+    list.pushBack(3)
+    assert(list.len == 3 && list.front() == 1 && list.back() == 3, "ends")
+    assert(list.popBack() == 3 && list.popFront() == 1, "mixed pops")
+    assert(list.front() == 2 && list.back() == 2, "one remaining")
+    assert(list.popFront() == 2 && list.isEmpty(), "last from front")
+    list.pushFront(4)
+    assert(list.popBack() == 4 && list.isEmpty(), "last from back")
+    list.free()
   }
-  assert(seen == 123, "visit order")
-  assert(list.popBack() == 13, "last")
-  assert(list.popBack() == 12, "middle")
-  assert(list.popBack() == 11, "first")
-  list.free()
-}
 
-@test fn clearsAndReusesNodes() {
-  let list = LinkedList<(Uint, Bool)>::empty()
-  list.pushBack((1, false))
-  let address = list.head as Uint
-  list.pushBack((2, true))
-  list.clear()
-  list.clear()
-  list.pushFront((3, true))
-  assert(list.head as Uint == address, "first-fit allocator should reuse the block")
-  let (n, flag) = list.popFront()
-  assert(n == 3 && flag, "tuple payload")
-  list.free()
-}
+  @test fn visitsMutableValuesInOrder() {
+    let list = LinkedList<Uint>::empty()
+    let seen = 0
+    list.forEach { seen = seen + 1 }
+    list.pushFront(2)
+    list.pushFront(1)
+    list.pushBack(3)
+    list.forEach {
+      seen = seen * 10 + *it
+      *it = *it + 10
+    }
+    assert(seen == 123, "visit order")
+    assert(list.popBack() == 13, "last")
+    assert(list.popBack() == 12, "middle")
+    assert(list.popBack() == 11, "first")
+    list.free()
+  }
 
-@test fn removesFromAlternatingEnds() {
-  let list = LinkedList<Uint>::empty()
-  let i = 0
-  while i < 16 {
-    list.pushBack(i)
-    i = i + 1
+  @test fn clearsAndReusesNodes() {
+    let list = LinkedList<(Uint, Bool)>::empty()
+    list.pushBack((1, false))
+    let address = list.head as Uint
+    list.pushBack((2, true))
+    list.clear()
+    list.clear()
+    list.pushFront((3, true))
+    assert(list.head as Uint == address, "first-fit allocator should reuse the block")
+    let (n, flag) = list.popFront()
+    assert(n == 3 && flag, "tuple payload")
+    list.free()
   }
-  i = 0
-  while i < 8 {
-    assert(list.popFront() == i, "front order")
-    assert(list.popBack() == 15 - i, "back order")
-    i = i + 1
+
+  @test fn removesFromAlternatingEnds() {
+    let list = LinkedList<Uint>::empty()
+    let i = 0
+    while i < 16 {
+      list.pushBack(i)
+      i = i + 1
+    }
+    i = 0
+    while i < 8 {
+      assert(list.popFront() == i, "front order")
+      assert(list.popBack() == 15 - i, "back order")
+      i = i + 1
+    }
+    assert(list.isEmpty(), "all nodes removed")
+    list.free()
   }
-  assert(list.isEmpty(), "all nodes removed")
-  list.free()
 }
