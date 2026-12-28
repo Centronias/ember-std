@@ -3,7 +3,8 @@ use ::option::Option;
 
 mod allocator
 mod _internal {
-  // Makes a slice of the given `size` at the given `ptr` location.
+  /// Makes a slice of the given `size` at the given `ptr` location.
+  /// !!! This function allows you to lie about the sizes of slices, so it's DANGEROUS! !!!
   asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
     ; Args are implicitly in the right order to just return.
     ret
