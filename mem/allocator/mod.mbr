@@ -11,13 +11,14 @@ mod _impl {
   use ::option::Option
   use super::*
 
-  /// Gets the global allocator, initilizing it with [region] if it has not yet been initialized.
-  /// If [region] is [None], defaults to [heap].
-  fn global(region: Option<&Byte>): Allocator = *(::interrupt::criticalSection {
-    _global.getOrInsert { Allocator::new(region.unwrapOr(heap())).unwrap() }
-  })
-  
-  /// The stored global allocator. Get it through [ensureInit]
+  /// Lazily use the full heap on the first nonempty allocation.
+  fn globalAllocator(): Allocator = ::interrupt::criticalSection {
+    if _global.isNone() {
+      _global = Option::Some(Allocator::new(heap()).unwrap())
+    }
+    _global.unwrap()
+  }
+
   static _global: Option<Allocator> = Option::None
   
   /// Describes a contiguous stretch of memory in the heap.
@@ -67,7 +68,7 @@ impl Allocator {
   }
 
   /// Allocates space for [size] uninitialized elements. Free it with this allocator.
-  fn alloc<T>(self, size: Uint): *T = self.allocBytes(byteCount<T>(size)) as *T
+  fn alloc<T>(self, size: Uint): *T = self.allocBytes(byteCount<T>(size).unwrap()) as *T
 
   /// Allocates one element and runs [init] once, after leaving the critical section.
   inline fn allocValue<T>(self, init: () -> T): *T {
@@ -177,6 +178,42 @@ impl Allocator {
 }
 
 mod _test {
+  use super::Allocator
+  use super::_impl::{HeapBlockHeader, _global, byteCount}
+  use super::global::*
+  use ::mem::_internal::*
+  use ::option::Option
+
+  @test fn invalidRegionDoesNotClaimGlobalHeap() {
+    let ram = heap()
+    assert(initGlobal(Option::Some(ram[1..129])).isErr(), "unaligned region")
+    assert(initGlobal(Option::Some(ram[..4])).isErr(), "undersized region")
+    assert(_global.isNone(), "failed initialization claimed the heap")
+    initGlobal(Option::Some(ram[..128])).unwrap()
+    let ptr = alloc<Uint>(1)
+    *ptr = 42
+    assert(initGlobal(Option::Some(ram[..128])).isErr(), "reinitialized live region")
+    let other = alloc<Uint>(1)
+    *other = 7
+    assert(*ptr == 42, "reinitialization overwrote a live block")
+    free(ptr)
+    free(other)
+  }
+
+  @test fn implicitGlobalInitializationSurvivesFree() {
+    let ptr = alloc<Uint>(1)
+    free(ptr)
+    assert(initGlobal(Option::None).isErr(), "implicit heap was replaced")
+    let reused = alloc<Uint>(1)
+    assert(ptr == reused, "global free did not release the block")
+    free(reused)
+  }
+
+  @test fn byteCountRejectsOverflow() {
+    assert(byteCount<Uint>(0x40000000).isErr(), "wrapped byte count")
+    assert(byteCount<Uint>(0x3FFFFFFF).unwrap() == 0xFFFFFFFC, "largest word count")
+  }
+
   @test fn valueAllocationsRunEachInitializerOnce() {
     let calls = 0
     let ptr = allocValue<Uint> {
@@ -202,7 +239,7 @@ mod _test {
     assert((bytes as Uint) != 0 && ((bytes as Uint) & 3) == 0, "aligned nonzero address")
     freePtr(bytes)
     freeSlice(words)
-    assert(global.size == 0, "zero bytes should not touch the heap")
+    assert(_global.isNone(), "zero bytes should not touch the heap")
   }
 
   @test fn zeroSizedElementsKeepTheirCount() {
@@ -211,7 +248,7 @@ mod _test {
     units[4] = ()
     let last = units[4]
     freeSlice(units)
-    assert(global.size == 0, "unit values should not touch the heap")
+    assert(_global.isNone(), "unit values should not touch the heap")
   }
 
   @test fn emptyAndLiveAllocationsCanBeFreedInAnyOrder() {
@@ -231,8 +268,8 @@ mod _test {
 
   @test fn adjacentRegionsReuseTheirOwnBlocks() {
     let ram = heap()
-    let left = Allocator::new(ram[..128])
-    let right = Allocator::new(ram[128..256])
+    let left = Allocator::new(ram[..128]).unwrap()
+    let right = Allocator::new(ram[128..256]).unwrap()
     let a = left.alloc<Uint>(1)
     let b = right.allocValue<Uint> { 42 }
     *a = 19
@@ -252,9 +289,9 @@ mod _test {
   }
 
   @test fn allocatorCopiesShareBlockHeaders() {
-    let storage: &16 Uint = [0 16]
+    let storage: &16 Uint = [0; 16]
     let region = sliceFromRawParts<Byte>(storage.ptr as *Byte, sizeOf<Uint>() * storage.size)
-    let arena = Allocator::new(region)
+    let arena = Allocator::new(region).unwrap()
     let other = arena
     let a = arena.allocValue<Uint> { 1 }
     let calls = 0
@@ -270,8 +307,8 @@ mod _test {
   @test fn partitionedGlobalHeap() {
     let ram = heap()
     let empty = allocSlice<()>(5)
-    initGlobal(ram[128..256])
-    let local = Allocator::new(ram[..128])
+    initGlobal(Option::Some(ram[128..256])).unwrap()
+    let local = Allocator::new(ram[..128]).unwrap()
     let a = local.allocSlice<Uint>(2)
     let b = allocSlice<Uint>(2)
     a[0] = 17
@@ -288,9 +325,9 @@ mod _test {
   }
 
   @test fn nonzeroStorageKeepsItsBoundaryWords() {
-    let ram = [0x12345678 8]
+    let ram = [0x12345678; 8]
     let bytes = sliceFromRawParts<Byte>(ram.ptr as *Byte, sizeOf<Uint>() * ram.size)
-    let arena = Allocator::new(bytes[4..28])
+    let arena = Allocator::new(bytes[4..28]).unwrap()
     let data = arena.allocSlice<Byte>(24 - sizeOf<HeapBlockHeader>())
     data[0] = 1
     data[data.size - 1] = 2

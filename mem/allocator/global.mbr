@@ -1,30 +1,33 @@
 ///! Default allocation functions which interact with the global allocator. See [initGlobal].
 
-use super::{*, _impl::*}
-use super::global as _
+use super::{Allocator, _impl::*}
 use ::mem::_internal::*
 use ::option::Option
 use ::result::Result
 
 /// Sets the region of memory to be used by the default global allocator.
-/// This cannot be called after it has already been called, or after a global allocation has already been made,
-/// which implicitly sets the global allocator.
+/// Returns an error if the region is invalid or the allocator is already initialized.
+/// The first nonempty global allocation implicitly initializes the allocator.
 /// If [region] is [None], the entire [heap] is granted to the global allocator.
 fn initGlobal(region: Option<&Byte>): Result<(), &Char> = ::interrupt::criticalSection {
-  if _impl::_global.isSome() { 
+  if _global.isSome() {
     Result::Err("Global allocator already initialized")
   } else {
-    _impl::global(region)
-    Result::Ok(())
+    Allocator::new(region.unwrapOr(heap())).map<()> {
+      _global = Option::Some(it)
+    }
   }
 }
 
-/// Returns a pointer to an aligned region of the heap which can accomodate [size] bytes.
-/// Empty allocations share a pointer to [emtpyStorage].
+/// Returns a pointer to an aligned region of the heap which can accommodate [size] bytes.
+/// Empty allocations share a pointer to [emptyStorage].
 ///
 /// !!! You almost definitely want to use [alloc] instead! !!!
 // TODO Fallible allocations?
-fn allocBytes(size: Uint): *Byte = global(Option::None).allocBytes(size)
+fn allocBytes(size: Uint): *Byte {
+  if size == 0 { return (&emptyStorage) as *Byte }
+  globalAllocator().allocBytes(size)
+}
 
 /// Allocates and returns a pointer to a region of heap memory big enough to hold [size] [T]s.
 /// This region of memory is NOT initialized.
@@ -62,4 +65,7 @@ inline fn freeSlice<T>(slice: &T) = freePtr(slice.ptr)
 /// Empty allocations are checked and do nothing to the actual heap management.
 ///
 /// !!! You almost definitely want to use [free] instead! !!!
-fn freePtr<T>(ptr: *T) = initGlobal(Option::None).map { it.freePtr(ptr as *Byte) }
+fn freePtr<T>(ptr: *T) {
+  if (ptr as *Byte) == ((&emptyStorage) as *Byte) { return }
+  globalAllocator().freePtr(ptr as *Byte)
+}
