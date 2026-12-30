@@ -3,15 +3,16 @@ use ::option::Option;
 
 mod allocator
 mod _internal {
-  // Makes a slice of the given `size` at the given `ptr` location.
+  /// Makes a slice of the given `size` at the given `ptr` location.
+  /// !!! This function allows you to lie about the sizes of slices, so it's DANGEROUS! !!!
   asm fn sliceFromRawParts<T>(ptr: *T, size: Uint): &T {
     ; Args are implicitly in the right order to just return.
     ret
   }
 }
 
-use allocator::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
-export self::{alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
+use allocator::{Allocator, initGlobal, alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
+export self::{Allocator, initGlobal, alloc, allocSlice, allocSliceValue, allocValue, free, freeSlice}
 
 impl Word {
   ///Returns whether the given [bitNumberFromRight] in the receiver word is set.

@@ -1,0 +1,337 @@
+use super::_internal::*
+use _impl::*
+use ::result::Result
+use ::option::Option
+
+mod global
+export global::*
+
+mod _impl {
+  use ::result::Result
+  use ::option::Option
+  use super::*
+
+  /// Lazily use the full heap on the first nonempty allocation.
+  fn globalAllocator(): Allocator = ::interrupt::criticalSection {
+    if _global.isNone() {
+      _global = Option::Some(Allocator::new(heap()).unwrap())
+    }
+    _global.unwrap()
+  }
+
+  static _global: Option<Allocator> = Option::None
+  
+  /// Describes a contiguous stretch of memory in the heap.
+  struct HeapBlockHeader {
+    /// Size of this block, in bytes, including the space used by this header struct.
+    size: Uint,
+    /// Whether or not this block is is use
+    isUsed: Bool,
+  }
+
+  /// This static's address is the sentinel address for zero-sized allocations.
+  static emptyStorage: Uint = 0
+
+  /// Gets the number of word-aligned bytes needed to put [size] [T]s into an allocator's owned memory.
+  fn byteCount<T>(size: Uint): Result<Uint, &Char> {
+    let width = sizeOf<T>()
+    if width != 0 && size > 0xFFFFFFFF / width {
+      Result::Err("Allocation too big")
+    } else {
+      Result::Ok(width * size)
+    }
+  }
+}
+
+/// An object which owns a slice of memory and provisions and manages it through allocations and frees.
+struct Allocator {
+  /// The region of memory managed by this allocator.
+  owned: &Byte,
+}
+impl Allocator {
+  /// Creates a new allocator which owns the given [region].
+  /// Both ends of [region] must be word aligned.
+  fn new(region: &Byte): Result<Self, &Char> {
+    let word = sizeOf<Word>()
+    let start = region.ptr as Uint
+    if start % word != 0 || region.size % word != 0 {
+      return Result::Err("Region must be word aligned")
+    }
+    if region.size < sizeOf<HeapBlockHeader>() + word || start + region.size < start {
+      return Result::Err("Invalid allocator region")
+    }
+    
+    let first = region.ptr as *HeapBlockHeader
+    first.size = region.size
+    first.isUsed = false
+    Result::Ok(Self { owned: region })
+  }
+
+  /// Allocates space for [size] uninitialized elements. Free it with this allocator.
+  fn alloc<T>(self, size: Uint): *T = self.allocBytes(byteCount<T>(size).unwrap()) as *T
+
+  /// Allocates one element and runs [init] once, after leaving the critical section.
+  inline fn allocValue<T>(self, init: () -> T): *T {
+    let ptr = self.allocBytes(sizeOf<T>()) as *T
+    *ptr = init()
+    ptr
+  }
+
+  /// Allocates [size] uninitialized elements and preserves the element count.
+  inline fn allocSlice<T>(self, size: Uint): &T = sliceFromRawParts(self.alloc<T>(size), size)
+
+  /// Returns the initialized element as a one-element slice.
+  inline fn allocSliceValue<T>(self, init: () -> T): &T = sliceFromRawParts(self.allocValue(init), 1)
+
+  /// Frees an allocation starting at [ptr] in this region.
+  inline fn free<T>(self, ptr: *T) = self.freePtr(ptr as *Byte)
+
+  /// Frees the entire allocation starting at the first element of [slice].
+  inline fn freeSlice<T>(self, slice: &T) = self.freePtr(slice.ptr as *Byte)
+
+  fn blockAt(self, offset: Uint): *HeapBlockHeader = (self.owned.ptr + offset) as *HeapBlockHeader
+
+  /// Returns word-aligned storage for [size] bytes. Panics if no free block fits.
+  // TODO Make a fallible variant
+  fn allocBytes(self, size: Uint): *Byte {
+    // Return the sentinel address for zero-sized allocs.
+    if size == 0 { return (&emptyStorage) as *Byte }
+
+    let header = sizeOf<HeapBlockHeader>()
+    let word = sizeOf<Word>()
+    // The region and header are word multiples, so the rounded size also fits.
+    if size > self.owned.size - header { panic("Out of memory") }
+    let alignedSize = ((size + word - 1) / word) * word
+    let bytesNeeded = header + alignedSize
+
+    // No interrupting delicate memory management.
+    let statusReg = ::interrupt::_getSDisableInterrupts()
+    let offset = 0
+    while offset < self.owned.size {
+      let block = self.blockAt(offset)
+      if !block.isUsed && block.size >= bytesNeeded {
+        // There is enough space in this block for our allocation.
+        let remaining = block.size - bytesNeeded
+        if remaining >= header + word {
+          // There is enough space in this block after our current allocation to reuse it as a block in the future.
+          let tail = self.blockAt(offset + bytesNeeded)
+          tail.size = remaining
+          tail.isUsed = false
+          block.size = bytesNeeded
+        }
+        // Update this blocks info.
+        block.isUsed = true
+        ::interrupt::_setS(statusReg)
+        return self.owned.ptr + offset + header
+      }
+      offset = offset + block.size
+    }
+
+    // We didn't find a block, so freak out.
+    ::interrupt::_setS(statusReg)
+    panic("Out of memory")
+  }
+
+  // TODO Make a fallible variant
+  fn freePtr(self, ptr: *Byte) {
+    // If the pointer is `emptyStorage`, this is a zero-sized allocation and we don't need to do anything.
+    if ptr == ((&emptyStorage) as *Byte) { return }
+
+    let statusReg = ::interrupt::_getSDisableInterrupts()
+    // We walk through own records of blocks so that we don't attempt to free interior pointers.
+    // We also hold onto the `previous` block so that we can merge empty blocks together.
+    let offset = 0
+    let previous = 0
+    while offset < self.owned.size {
+      let block = self.blockAt(offset)
+      if ptr == self.owned.ptr + offset + sizeOf<HeapBlockHeader>() {
+        // This block matches `ptr`
+        // ... but the block claims it's not in use, so freat out.
+        if !block.isUsed { break }
+        // Update the record
+        block.isUsed = false
+
+        // If there's a previous block, try to merge this one into it.
+        if offset != previous {
+          let left = self.blockAt(previous)
+          if !left.isUsed {
+            left.size = left.size + block.size
+            block = left
+            offset = previous
+          }
+        }
+        let next = offset + block.size
+        // If there's a next block, try to merge this one into it.
+        if next < self.owned.size {
+          let right = self.blockAt(next)
+          if !right.isUsed { block.size = block.size + right.size }
+        }
+        ::interrupt::_setS(statusReg)
+        return
+      }
+      previous = offset
+      offset = offset + block.size
+    }
+    ::interrupt::_setS(statusReg)
+    panic("Invalid or repeated free")
+  }
+}
+
+mod _test {
+  use super::Allocator
+  use super::_impl::{HeapBlockHeader, _global, byteCount}
+  use super::global::*
+  use ::mem::_internal::*
+  use ::option::Option
+
+  @test fn invalidRegionDoesNotClaimGlobalHeap() {
+    let ram = heap()
+    assert(initGlobal(Option::Some(ram[1..129])).isErr(), "unaligned region")
+    assert(initGlobal(Option::Some(ram[..4])).isErr(), "undersized region")
+    assert(_global.isNone(), "failed initialization claimed the heap")
+    initGlobal(Option::Some(ram[..128])).unwrap()
+    let ptr = alloc<Uint>(1)
+    *ptr = 42
+    assert(initGlobal(Option::Some(ram[..128])).isErr(), "reinitialized live region")
+    let other = alloc<Uint>(1)
+    *other = 7
+    assert(*ptr == 42, "reinitialization overwrote a live block")
+    free(ptr)
+    free(other)
+  }
+
+  @test fn implicitGlobalInitializationSurvivesFree() {
+    let ptr = alloc<Uint>(1)
+    free(ptr)
+    assert(initGlobal(Option::None).isErr(), "implicit heap was replaced")
+    let reused = alloc<Uint>(1)
+    assert(ptr == reused, "global free did not release the block")
+    free(reused)
+  }
+
+  @test fn byteCountRejectsOverflow() {
+    assert(byteCount<Uint>(0x40000000).isErr(), "wrapped byte count")
+    assert(byteCount<Uint>(0x3FFFFFFF).unwrap() == 0xFFFFFFFC, "largest word count")
+  }
+
+  @test fn valueAllocationsRunEachInitializerOnce() {
+    let calls = 0
+    let ptr = allocValue<Uint> {
+      calls = calls + 1
+      42
+    }
+    assert(calls == 1, "pointer initializer ran once")
+    let slice = allocSliceValue<Uint> {
+      calls = calls + 1
+      *ptr + 1
+    }
+    assert(calls == 2, "one call per allocation")
+    assert(*ptr == 42, "initialized pointer")
+    assert(slice.size == 1 && slice[0] == 43, "initialized single-element slice")
+    freeSlice(slice)
+    free(ptr)
+  }
+
+  @test fn emptyAllocationsNeedNoHeap() {
+    let bytes = allocBytes(0)
+    let words = allocSlice<Uint>(0)
+    assert(words.size == 0, "expected empty slices")
+    assert((bytes as Uint) != 0 && ((bytes as Uint) & 3) == 0, "aligned nonzero address")
+    freePtr(bytes)
+    freeSlice(words)
+    assert(_global.isNone(), "zero bytes should not touch the heap")
+  }
+
+  @test fn zeroSizedElementsKeepTheirCount() {
+    let units = allocSlice<()>(5)
+    assert(units.size == 5, "unit count")
+    units[4] = ()
+    let last = units[4]
+    freeSlice(units)
+    assert(_global.isNone(), "unit values should not touch the heap")
+  }
+
+  @test fn emptyAndLiveAllocationsCanBeFreedInAnyOrder() {
+    let first = allocSlice<Uint>(1)
+    first[0] = 42
+    let empty = allocBytes(0)
+    let other = allocSlice<()>(7)
+    free(empty)
+    assert(first[0] == 42, "live block changed")
+    freeSlice(first)
+    freePtr(other.ptr)
+    let all = allocBytes(heap().size - sizeOf<HeapBlockHeader>())
+    let zero = allocBytes(0)
+    free(zero)
+    free(all)
+  }
+
+  @test fn adjacentRegionsReuseTheirOwnBlocks() {
+    let ram = heap()
+    let left = Allocator::new(ram[..128]).unwrap()
+    let right = Allocator::new(ram[128..256]).unwrap()
+    let a = left.alloc<Uint>(1)
+    let b = right.allocValue<Uint> { 42 }
+    *a = 19
+    assert((a as Uint) < ((ram.ptr + 128) as Uint), "left allocation crossed the boundary")
+    assert((b as Uint) >= ((ram.ptr + 128) as Uint), "right allocation below its region")
+    let middle = left.allocBytes(5)
+    let end = left.allocSlice<Byte>(3)
+    left.free(a)
+    left.freeSlice(end)
+    left.free(middle)
+    let all = left.allocSlice<Byte>(128 - sizeOf<HeapBlockHeader>())
+    all[all.size - 1] = 17
+    assert(all.ptr == (a as *Byte), "expected the entire left region back")
+    assert(*b == 42, "coalescing damaged a live neighbor")
+    right.free(b)
+    left.freeSlice(all)
+  }
+
+  @test fn allocatorCopiesShareBlockHeaders() {
+    let storage: &16 Uint = [0; 16]
+    let region = sliceFromRawParts<Byte>(storage.ptr as *Byte, sizeOf<Uint>() * storage.size)
+    let arena = Allocator::new(region).unwrap()
+    let other = arena
+    let a = arena.allocValue<Uint> { 1 }
+    let calls = 0
+    let b = other.allocSliceValue<Uint> {
+      calls = calls + 1
+      *a + 1
+    }
+    assert(*a == 1 && b[0] == 2 && calls == 1, "copy reset the region or ran the initializer twice")
+    other.free(a)
+    arena.freeSlice(b)
+  }
+
+  @test fn partitionedGlobalHeap() {
+    let ram = heap()
+    let empty = allocSlice<()>(5)
+    initGlobal(Option::Some(ram[128..256])).unwrap()
+    let local = Allocator::new(ram[..128]).unwrap()
+    let a = local.allocSlice<Uint>(2)
+    let b = allocSlice<Uint>(2)
+    a[0] = 17
+    b[0] = 42
+    assert((b.ptr as Uint) >= ((ram.ptr + 128) as Uint), "global heap ignored the supplied start")
+    assert((b.ptr as Uint) < ((ram.ptr + 256) as Uint), "global heap ignored the supplied end")
+    assert(a[0] == 17, "allocations overlap")
+    let units = local.allocSlice<()>(12)
+    assert(units.size == 12, "zero-sized element count")
+    local.freeSlice(units)
+    freeSlice(empty)
+    local.freeSlice(a)
+    freeSlice(b)
+  }
+
+  @test fn nonzeroStorageKeepsItsBoundaryWords() {
+    let ram = [0x12345678; 8]
+    let bytes = sliceFromRawParts<Byte>(ram.ptr as *Byte, sizeOf<Uint>() * ram.size)
+    let arena = Allocator::new(bytes[4..28]).unwrap()
+    let data = arena.allocSlice<Byte>(24 - sizeOf<HeapBlockHeader>())
+    data[0] = 1
+    data[data.size - 1] = 2
+    arena.freeSlice(data)
+    assert(ram[0] == 0x12345678 && ram[7] == 0x12345678, "changed memory outside the region")
+  }
+}

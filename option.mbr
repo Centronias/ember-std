@@ -3,7 +3,7 @@ enum Option<T> {
   None,
   Some(T),
 }
-
+// TODO I am like 90% sure that nearly all of these are making copies when they shouldn't be.
 impl<T> Option<T> {
   fn isSome(self): Bool = switch self {
     Option::Some -> true,
@@ -23,6 +23,20 @@ impl<T> Option<T> {
     Option::Some -> self.0,
     Option::None -> fallback,
   }
+  
+  /// Returns a pointer to the contents of [self]. If [self] is [None], first initializes it with [init].
+  inline fn getOrInsert(self, init: () -> T): *T {
+    // TODO Unfuck this once `match` is in.
+    if self.isNone() {
+      *self = Option::Some(init())
+    }
+    if sizeOf<Self>() == sizeOf<T>() {
+      self as *T
+    } else {
+      ((self as *Byte) + sizeOf<Word>()) as *T
+    }
+  }
+
 
   /// Applies [transform] only to a present value.
   inline fn map<U>(self, transform: (T) -> U): Option<U> = switch self {

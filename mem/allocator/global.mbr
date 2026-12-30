@@ -1,0 +1,71 @@
+///! Default allocation functions which interact with the global allocator. See [initGlobal].
+
+use super::{Allocator, _impl::*}
+use ::mem::_internal::*
+use ::option::Option
+use ::result::Result
+
+/// Sets the region of memory to be used by the default global allocator.
+/// Returns an error if the region is invalid or the allocator is already initialized.
+/// The first nonempty global allocation implicitly initializes the allocator.
+/// If [region] is [None], the entire [heap] is granted to the global allocator.
+fn initGlobal(region: Option<&Byte>): Result<(), &Char> = ::interrupt::criticalSection {
+  if _global.isSome() {
+    Result::Err("Global allocator already initialized")
+  } else {
+    Allocator::new(region.unwrapOr(heap())).map<()> {
+      _global = Option::Some(it)
+    }
+  }
+}
+
+/// Returns a pointer to an aligned region of the heap which can accommodate [size] bytes.
+/// Empty allocations share a pointer to [emptyStorage].
+///
+/// !!! You almost definitely want to use [alloc] instead! !!!
+// TODO Fallible allocations?
+fn allocBytes(size: Uint): *Byte {
+  if size == 0 { return (&emptyStorage) as *Byte }
+  globalAllocator().allocBytes(size)
+}
+
+/// Allocates and returns a pointer to a region of heap memory big enough to hold [size] [T]s.
+/// This region of memory is NOT initialized.
+/// This is a typed variant of [allocBytes].
+/// Memory allocated in this way should be cleaned up with [free].
+fn alloc<T>(size: Uint): *T = allocBytes(byteCount<T>(size).unwrap()) as *T
+
+/// Allocates and returns a pointer to one [T], initialized with [init].
+/// Memory allocated in this way should be cleaned up with [free].
+inline fn allocValue<T>(init: () -> T): *T {
+  // No multiplication overflow check because we're definitely dealing with just one element.
+  let ptr = allocBytes(sizeOf<T>()) as *T
+  *ptr = init()
+  ptr
+}
+
+/// [alloc], but returns a slice with the allocation's size preserved.
+/// Memory allocated in this way should be cleaned up with [freePtr] or one of its wrappers.
+inline fn allocSlice<T>(size: Uint): &T = sliceFromRawParts(alloc<T>(size), size)
+
+/// [allocValue], but returns a single-element slice.
+/// Memory allocated in this way should be cleaned up with [freePtr] or one of its wrappers.
+inline fn allocSliceValue<T>(init: () -> T): &T = sliceFromRawParts(allocValue(init), 1)
+
+/// Frees the memory at [ptr]. The range of memory to free depends on the original allocation.
+/// Panics if the pointed-to-memory was not allocated by [allocBytes] or its wrappers.
+inline fn free<T>(ptr: *T) = freePtr(ptr)
+
+/// Frees the allocation starting at [slice]. The range of memory to free depends on the original allocation.
+/// Panics if the pointed-to-memory is not the start of an allocation by [allocBytes] or its wrappers.
+inline fn freeSlice<T>(slice: &T) = freePtr(slice.ptr)
+
+/// Frees an allocation created by [allocBytes].
+/// Panics if passed a pointer that was not provisioned by [allocBytes].
+/// Empty allocations are checked and do nothing to the actual heap management.
+///
+/// !!! You almost definitely want to use [free] instead! !!!
+fn freePtr<T>(ptr: *T) {
+  if (ptr as *Byte) == ((&emptyStorage) as *Byte) { return }
+  globalAllocator().freePtr(ptr as *Byte)
+}
